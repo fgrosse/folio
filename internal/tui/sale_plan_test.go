@@ -95,3 +95,12 @@ func TestSalePlanLines_Missing(t *testing.T) {
 		})
 	}
 }
+
+// TestSalePlanLines_NotReached covers a target that all the shares there are to sell do not come
+// to: the plan sells every one of them, and says that they leave less than the target.
+func TestSalePlanLines_NotReached(t *testing.T) {
+	lines, err := salePlanLines(planPortfolio(), "PANW", "5000")
+	require.NoError(t, err)
+
+	assert.Contains(t, lines, "All 5.5 PANW sell for $2,179.38, only €1,752.67 after $274.30 of tax")
+}

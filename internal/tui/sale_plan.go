@@ -73,7 +73,12 @@ func salePlanLines(p Portfolio, symbol, target string) ([]string, error) {
 		))
 	}
 
-	lines = append(lines, "", fmt.Sprintf("Sell %s %s for %s, %s after %s of tax",
+	// Short of the target, the plan sells all there is, and the summary says that it is not enough.
+	summary := "Sell %s %s for %s, %s after %s of tax"
+	if !plan.Reached {
+		summary = "All %s %s sell for %s, only %s after %s of tax"
+	}
+	lines = append(lines, "", fmt.Sprintf(summary,
 		shares, symbol, portfolio.FormatUSD(proceeds), portfolio.FormatEUR(plan.Net.Mul(rate)), portfolio.FormatUSD(tax)))
 	if uncosted {
 		lines = append(lines, "* cost not known, taxed as if all of it were gain")
