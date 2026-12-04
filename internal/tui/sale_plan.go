@@ -24,7 +24,7 @@ const salePlanRow = "%-10s  %8s  %12s  %11s  %12s"
 // comes in dollars and is taxed in dollars, so only what is left after the tax is in euros.
 //
 // What the plan cannot be made without, it says in an error rather than plan with a zero in its
-// place.
+// place. A price or a rate of zero, which a source of quotes can answer, is no better than none.
 func salePlanLines(p Portfolio, symbol, target string) ([]string, error) {
 	exchange, hasRate := p.Quotes[portfolio.EURRateSymbol]
 	quote, hasQuote := p.Quotes[symbol]
@@ -35,9 +35,9 @@ func salePlanLines(p Portfolio, symbol, target string) ([]string, error) {
 	switch {
 	case !held.IsPositive():
 		return nil, fmt.Errorf("no shares of %s left to sell", symbol)
-	case !hasQuote:
+	case !hasQuote || !price.IsPositive():
 		return nil, fmt.Errorf("no price of %s yet", symbol)
-	case !hasRate:
+	case !hasRate || !rate.IsPositive():
 		return nil, errors.New("no rate of the dollar in euros yet")
 	case !p.GainsTaxRate.Valid:
 		return nil, fmt.Errorf("set %s in the configuration to plan after tax", portfolio.GainsTaxRateKey)

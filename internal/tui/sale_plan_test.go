@@ -47,7 +47,7 @@ func TestSalePlanLines(t *testing.T) {
 
 // TestSalePlanLines_Missing covers what a plan cannot be made without, which it says rather than
 // plan with a zero in its place: shares of the stock that are left to sell and a price of one, the
-// rate of the dollar in euros, the rate the gain is taxed at, and a target that is an amount.
+// rate of the dollar in euros, neither of which is any use at zero, the rate the gain is taxed at, and a target that is an amount.
 func TestSalePlanLines_Missing(t *testing.T) {
 	cases := map[string]struct {
 		change   func(p *Portfolio)
@@ -71,6 +71,18 @@ func TestSalePlanLines_Missing(t *testing.T) {
 		},
 		"no exchange rate": {
 			change: func(p *Portfolio) { delete(p.Quotes, portfolio.EURRateSymbol) },
+			symbol: "PANW", target: "1500",
+			expected: "no rate of the dollar in euros yet",
+		},
+		"a price of nothing": {
+			change: func(p *Portfolio) { p.Quotes["PANW"] = portfolio.Quote{Symbol: "PANW", Currency: "USD"} },
+			symbol: "PANW", target: "1500",
+			expected: "no price of PANW yet",
+		},
+		"a rate of nothing": {
+			change: func(p *Portfolio) {
+				p.Quotes[portfolio.EURRateSymbol] = portfolio.Quote{Symbol: portfolio.EURRateSymbol, Currency: "EUR"}
+			},
 			symbol: "PANW", target: "1500",
 			expected: "no rate of the dollar in euros yet",
 		},
