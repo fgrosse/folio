@@ -117,7 +117,7 @@ func (m *SalesModel) openPlan() (tea.Model, tea.Cmd) {
 
 	fields := []FormField{
 		{Label: "Net (EUR)", Placeholder: "10000"},
-		{Label: "Symbol", Placeholder: "PANW", Value: symbol},
+		{Label: "Symbol", Value: symbol},
 	}
 
 	// The form is there to be read, so confirming it closes it as esc does.
