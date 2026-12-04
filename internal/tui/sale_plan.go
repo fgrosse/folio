@@ -20,7 +20,7 @@ const salePlanRow = "%-10s  %8s  %12s  %11s  %12s"
 // salePlanLines says how to sell shares of symbol so that what they bring in comes to target euros
 // after the tax on their gain, as the dialog that plans a sale shows it: the rate of the dollar and
 // the price of a share the plan is made at, a row for every lot it sells, oldest first, and what they
-// come to together. The money comes in dollars and is taxed in dollars, so only what is left after
+// come to together, and how much of the shares of the stock that are held the plan sells. The money comes in dollars and is taxed in dollars, so only what is left after
 // the tax is in euros.
 //
 // What the plan cannot be made without, it says in an error rather than plan with a zero in its
@@ -30,9 +30,10 @@ func salePlanLines(p Portfolio, symbol, target string) ([]string, error) {
 	quote, hasQuote := p.Quotes[symbol]
 	rate, price, gainsTax := exchange.Price, quote.Price, p.GainsTaxRate.Decimal
 
+	held := heldShares(p.Lots, symbol)
 	euros, err := decimal.NewFromString(target)
 	switch {
-	case !hasShares(p.Lots, symbol):
+	case !held.IsPositive():
 		return nil, fmt.Errorf("no shares of %s left to sell", symbol)
 	case !hasQuote:
 		return nil, fmt.Errorf("no price of %s yet", symbol)
@@ -83,6 +84,8 @@ func salePlanLines(p Portfolio, symbol, target string) ([]string, error) {
 	}
 	lines = append(lines, "", fmt.Sprintf(summary,
 		shares, symbol, portfolio.FormatUSD(proceeds), portfolio.FormatEUR(plan.Net.Mul(rate)), portfolio.FormatUSD(tax)))
+	lines = append(lines, fmt.Sprintf("That is %s of the %s %s you hold, %s%%",
+		shares, held, symbol, shares.Div(held).Mul(decimal.NewFromInt(100)).StringFixed(1)))
 	if uncosted {
 		lines = append(lines, "* cost not known, taxed as if all of it were gain")
 	}
@@ -90,15 +93,16 @@ func salePlanLines(p Portfolio, symbol, target string) ([]string, error) {
 	return lines, nil
 }
 
-// hasShares reports whether any of lots has shares of symbol left to sell.
-func hasShares(lots []portfolio.Lot, symbol string) bool {
+// heldShares adds up the shares of symbol that are left of lots: all there are to sell.
+func heldShares(lots []portfolio.Lot, symbol string) decimal.Decimal {
+	var held decimal.Decimal
 	for _, lot := range lots {
-		if lot.Symbol == symbol && lot.Remaining().IsPositive() {
-			return true
+		if lot.Symbol == symbol {
+			held = held.Add(lot.Remaining())
 		}
 	}
 
-	return false
+	return held
 }
 
 // salePlanFieldWidth is how many columns a field of the form that plans a sale takes: enough for an

@@ -24,7 +24,8 @@ func planPortfolio() Portfolio {
 
 // TestSalePlanLines covers what the plan of a sale says: the rate and the price it is made at, and
 // then lot by lot, oldest first, the shares to sell, what they bring in, the tax on their gain and
-// what is left of it in euros, down to the total. €1,500 are $1,630.44, which the 3 shares left of
+// what is left of it in euros, down to the total, and how much of what is held of the stock that is.
+// €1,500 are $1,630.44, which the 3 shares left of
 // the first lot do not reach, so 2 of the second follow. Its cost is not known, so its shares are
 // taxed as if all of what they sell for were gain, which a footnote says.
 func TestSalePlanLines(t *testing.T) {
@@ -39,6 +40,7 @@ func TestSalePlanLines(t *testing.T) {
 		"2026-02-15         2       $792.50     $209.22*       €536.62",
 		"",
 		"Sell 5 PANW for $1,981.25, €1,618.52 after $221.99 of tax",
+		"That is 5 of the 5.5 PANW you hold, 90.9%",
 		"* cost not known, taxed as if all of it were gain",
 	}, lines)
 }
