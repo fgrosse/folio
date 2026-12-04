@@ -40,8 +40,12 @@ func PlanSale(lots []Lot, symbol string, price, rate, target decimal.Decimal) Sa
 	var plan SalePlan
 	for _, lot := range lots {
 		need := target.Sub(plan.Net)
+		if !need.IsPositive() {
+			break
+		}
+
 		perShare := price.Sub(price.Sub(lot.Cost).Mul(rate).Div(hundred))
-		sale := plannedSale(lot, need.Div(perShare).Ceil(), price, rate)
+		sale := plannedSale(lot, decimal.Min(need.Div(perShare).Ceil(), lot.Remaining()), price, rate)
 
 		plan.Sales = append(plan.Sales, sale)
 		plan.Net = plan.Net.Add(sale.Net())

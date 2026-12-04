@@ -25,3 +25,25 @@ func TestPlanSale_PartOfALot(t *testing.T) {
 	assert.Equal(t, "1050", plan.Net.String())
 	assert.True(t, plan.Reached)
 }
+
+// TestPlanSale_SeveralLots covers a target that one lot is not enough for: the plan sells all of
+// it, and the rest from the next. The first lot nets 2 × $350, and the $300 still missing take one
+// share of the second, which nets $375 at its higher cost.
+func TestPlanSale_SeveralLots(t *testing.T) {
+	lots := []Lot{
+		{ID: 1, Symbol: "PANW", Shares: shares("2"), Acquired: day("2024-03-15"), Cost: shares("200")},
+		{ID: 2, Symbol: "PANW", Shares: shares("100"), Acquired: day("2024-06-15"), Cost: shares("300")},
+	}
+
+	plan := PlanSale(lots, "PANW", shares("400"), shares("25"), shares("1000"))
+
+	require.Len(t, plan.Sales, 2)
+	assert.Equal(t, 1, plan.Sales[0].Lot.ID)
+	assert.Equal(t, "2", plan.Sales[0].Shares.String())
+	assert.Equal(t, "700", plan.Sales[0].Net().String())
+	assert.Equal(t, 2, plan.Sales[1].Lot.ID)
+	assert.Equal(t, "1", plan.Sales[1].Shares.String())
+	assert.Equal(t, "375", plan.Sales[1].Net().String())
+	assert.Equal(t, "1075", plan.Net.String())
+	assert.True(t, plan.Reached)
+}
