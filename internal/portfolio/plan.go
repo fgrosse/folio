@@ -47,6 +47,10 @@ func PlanSale(lots []Lot, symbol string, price, rate, target decimal.Decimal) Sa
 
 	var plan SalePlan
 	for _, lot := range lots {
+		if lot.Symbol != symbol || !lot.Remaining().IsPositive() {
+			continue
+		}
+
 		need := target.Sub(plan.Net)
 		if !need.IsPositive() {
 			break

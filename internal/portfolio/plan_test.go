@@ -62,3 +62,19 @@ func TestPlanSale_OldestFirst(t *testing.T) {
 	require.Len(t, plan.Sales, 1)
 	assert.Equal(t, 1, plan.Sales[0].Lot.ID)
 }
+
+// TestPlanSale_OnlyLotsWithShares covers the lots a plan passes over: those of another stock, whose
+// shares are not the ones being sold, and those that are sold already, which have none left.
+func TestPlanSale_OnlyLotsWithShares(t *testing.T) {
+	lots := []Lot{
+		{ID: 1, Symbol: "AAPL", Shares: shares("100"), Acquired: day("2023-01-15"), Cost: shares("150")},
+		{ID: 2, Symbol: "PANW", Shares: shares("10"), Sold: shares("10"), Acquired: day("2024-01-15"), Cost: shares("100")},
+		{ID: 3, Symbol: "PANW", Shares: shares("100"), Acquired: day("2024-03-15"), Cost: shares("200")},
+	}
+
+	plan := PlanSale(lots, "PANW", shares("400"), shares("25"), shares("1000"))
+
+	require.Len(t, plan.Sales, 1)
+	assert.Equal(t, 3, plan.Sales[0].Lot.ID)
+	assert.Equal(t, "3", plan.Sales[0].Shares.String())
+}
