@@ -56,8 +56,10 @@ func PlanSale(lots []Lot, symbol string, price, rate, target decimal.Decimal) Sa
 			continue
 		}
 
-		need := target.Sub(plan.Net)
-		if !need.IsPositive() {
+		// Once the target is reached, a lot sold to the end may still have left the order a fraction
+		// of a share short of whole, which the next lot makes up for before the plan ends.
+		need := decimal.Max(target.Sub(plan.Net), decimal.Zero)
+		if need.IsZero() && sold.Equal(sold.Floor()) {
 			break
 		}
 
@@ -96,15 +98,19 @@ func plannedSale(lot Lot, shares, price, rate decimal.Decimal) PlannedSale {
 
 // sharesToNet is how many shares of lot it takes to net need at price, after the tax on their gain
 // at rate in percent, or all that are left of it if those are not enough. They are as many as make
-// the shares of the order whole, of which sold are sold from the lots before. A share that nets
-// nothing, which one of unknown cost does at a rate of 100%, gets nowhere however many are sold.
+// the shares of the order whole, of which sold are sold from the lots before; with nothing left to
+// need, that is only the fraction of a share that makes it whole. A share that nets nothing, which
+// one of unknown cost does at a rate of 100%, gets nowhere however many are sold.
 func sharesToNet(lot Lot, sold, need, price, rate decimal.Decimal) decimal.Decimal {
-	perShare := netPerShare(lot, price, rate)
-	if !perShare.IsPositive() {
-		return lot.Remaining()
+	order := sold.Ceil()
+	if need.IsPositive() {
+		perShare := netPerShare(lot, price, rate)
+		if !perShare.IsPositive() {
+			return lot.Remaining()
+		}
+		order = sold.Add(need.Div(perShare)).Ceil()
 	}
 
-	order := sold.Add(need.Div(perShare)).Ceil()
 	return decimal.Min(order.Sub(sold), lot.Remaining())
 }
 
