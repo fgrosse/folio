@@ -142,3 +142,19 @@ func TestFormDialog_Layer(t *testing.T) {
 	assert.Equal(t, " Date    2026-10-02", lines[4])
 	assert.True(t, strings.HasPrefix(lines[5], " Notes"), lines[5])
 }
+
+// TestFormDialog_Body covers the text a form can have under its fields, such as what its values
+// work out to so far, which its parent sets as they change. It is inside the frame of the dialog,
+// below the fields, and goes again once it is set to nothing.
+func TestFormDialog_Body(t *testing.T) {
+	d := newTestingForm()
+	d.SetBody("Sell 5 PANW\nfor $1,981.25")
+
+	lines := strings.Split(ansi.Strip(d.Layer().GetContent()), "\n")
+	require.Len(t, lines, 12, "the title, 6 lines of fields, a blank line, 2 of body and 2 of border")
+	assert.Contains(t, lines[9], "Sell 5 PANW")
+	assert.Contains(t, lines[10], "for $1,981.25")
+
+	d.SetBody("")
+	assert.NotContains(t, ansi.Strip(d.Layer().GetContent()), "PANW")
+}

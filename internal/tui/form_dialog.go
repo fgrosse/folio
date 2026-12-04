@@ -26,6 +26,7 @@ type FormDialog struct {
 	labelWidth int                                    // how many columns the longest label takes
 	submit     func(values []string) (tea.Msg, error) // what confirming does with the values
 	err        error                                  // why the last confirmation was refused, nil unless it was
+	body       string                                 // what the form says under its fields, if anything
 	style      Style
 }
 
@@ -234,12 +235,24 @@ func (d *FormDialog) submitCmd() tea.Cmd {
 	return func() tea.Msg { return msg }
 }
 
-// Layer renders the whole dialog - title, the fields after their labels, why the last confirmation
-// was refused, and border - as a compositor layer, for the parent to position over its own view.
+// SetBody sets the text the form shows under its fields, such as what the values typed so far work
+// out to, in place of what it showed there. The form knows nothing of what that is, so its parent
+// sets it again whenever the values change. An empty body shows nothing.
+func (d *FormDialog) SetBody(body string) {
+	d.body = body
+}
+
+// Layer renders the whole dialog - title, the fields after their labels, the body under them set
+// apart by an empty line, why the last confirmation was refused, and border - as a compositor layer,
+// for the parent to position over its own view.
 func (d *FormDialog) Layer() *lipgloss.Layer {
 	lines := []string{d.style.DialogTitle.Render(d.title)}
 	for i, field := range d.fields {
 		lines = append(lines, d.fieldLines(i, field)...)
+	}
+
+	if d.body != "" {
+		lines = append(lines, "", d.body)
 	}
 
 	if d.err != nil {
