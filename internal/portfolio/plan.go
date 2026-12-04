@@ -61,6 +61,14 @@ func PlanSale(lots []Lot, symbol string, price, rate, target decimal.Decimal) Sa
 
 		sale := plannedSale(lot, sharesToNet(lot, need, price, rate), price, rate)
 
+		// The shares come from what a share nets before its tax is rounded to the cent. Rounded, a
+		// share fewer can just reach the target as well.
+		if fewer := sale.Shares.Sub(decimal.NewFromInt(1)); fewer.IsPositive() {
+			if smaller := plannedSale(lot, fewer, price, rate); smaller.Net().GreaterThanOrEqual(need) {
+				sale = smaller
+			}
+		}
+
 		plan.Sales = append(plan.Sales, sale)
 		plan.Net = plan.Net.Add(sale.Net())
 	}

@@ -114,3 +114,18 @@ func TestPlanSale_UnknownCost(t *testing.T) {
 	assert.Equal(t, "0", plan.Sales[0].Net().String())
 	assert.Equal(t, "5", plan.Sales[1].Shares.String())
 }
+
+// TestPlanSale_CentBoundary covers a target that one share reaches only once its tax is rounded to
+// the cent: at $400 a share that cost $199.99 and a rate of 26.4%, the tax is $52.80264, which is
+// $52.80 to the cent, and one share nets the $347.20 the target asks for. Before the rounding it
+// nets a fraction of a cent less, which is no reason to sell a second share.
+func TestPlanSale_CentBoundary(t *testing.T) {
+	lots := []Lot{{ID: 1, Symbol: "PANW", Shares: shares("100"), Acquired: day("2024-03-15"), Cost: shares("199.99")}}
+
+	plan := PlanSale(lots, "PANW", shares("400"), shares("26.4"), shares("347.20"))
+
+	require.Len(t, plan.Sales, 1)
+	assert.Equal(t, "1", plan.Sales[0].Shares.String())
+	assert.Equal(t, "347.2", plan.Net.String())
+	assert.True(t, plan.Reached)
+}
