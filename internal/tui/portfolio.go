@@ -82,7 +82,7 @@ func loadPortfolioCmd(store Store) tea.Cmd {
 }
 
 // refreshQuotesCmd returns a command that fetches the latest quote of every stock in the account
-// from quoter, saves them to store, and then loads the portfolio, which is valued at them. The store
+// from quoter, and the rate of the dollar in euros that a sale is planned in, saves them to store, and then loads the portfolio, which is valued at them. The store
 // is the cache of the quotes, so the next start opens with what this one fetched.
 func refreshQuotesCmd(store Store, quoter portfolio.Quoter) tea.Cmd {
 	return func() tea.Msg {
@@ -94,7 +94,8 @@ func refreshQuotesCmd(store Store, quoter portfolio.Quoter) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 		defer cancel()
 
-		fetched, quotesErr := portfolio.FetchQuotes(ctx, quoter, portfolio.Symbols(p.Lots, p.Grants))
+		symbols := append(portfolio.Symbols(p.Lots, p.Grants), portfolio.EURRateSymbol)
+		fetched, quotesErr := portfolio.FetchQuotes(ctx, quoter, symbols)
 		for symbol, quote := range fetched {
 			if err := store.SaveQuote(quote); err != nil {
 				return PortfolioLoadedMsg{err: fmt.Errorf("save quote of %s: %w", symbol, err)}
