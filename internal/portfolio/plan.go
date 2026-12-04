@@ -56,8 +56,7 @@ func PlanSale(lots []Lot, symbol string, price, rate, target decimal.Decimal) Sa
 			break
 		}
 
-		perShare := price.Sub(price.Sub(lot.Cost).Mul(rate).Div(hundred))
-		sale := plannedSale(lot, decimal.Min(need.Div(perShare).Ceil(), lot.Remaining()), price, rate)
+		sale := plannedSale(lot, decimal.Min(need.Div(netPerShare(lot, price, rate)).Ceil(), lot.Remaining()), price, rate)
 
 		plan.Sales = append(plan.Sales, sale)
 		plan.Net = plan.Net.Add(sale.Net())
@@ -79,4 +78,12 @@ func plannedSale(lot Lot, shares, price, rate decimal.Decimal) PlannedSale {
 		Proceeds: proceeds.Round(2),
 		Tax:      GainsTax(gain, rate),
 	}
+}
+
+// netPerShare is what one share of lot leaves at price, after the tax on its gain at rate in
+// percent. A share at a loss is taxed nothing, so it leaves its price. It is not rounded to the cent,
+// which only the sum of the shares of a sale is.
+func netPerShare(lot Lot, price, rate decimal.Decimal) decimal.Decimal {
+	gain := decimal.Max(price.Sub(lot.Cost), decimal.Zero)
+	return price.Sub(gain.Mul(rate).Div(hundred))
 }

@@ -78,3 +78,17 @@ func TestPlanSale_OnlyLotsWithShares(t *testing.T) {
 	assert.Equal(t, 3, plan.Sales[0].Lot.ID)
 	assert.Equal(t, "3", plan.Sales[0].Shares.String())
 }
+
+// TestPlanSale_LotAtALoss covers a lot that is worth less than it cost: its shares are taxed nothing,
+// and the loss does not make up for any tax either, so a share nets its price and $820 take three.
+func TestPlanSale_LotAtALoss(t *testing.T) {
+	lots := []Lot{{ID: 1, Symbol: "PANW", Shares: shares("100"), Acquired: day("2024-03-15"), Cost: shares("500")}}
+
+	plan := PlanSale(lots, "PANW", shares("400"), shares("25"), shares("820"))
+
+	require.Len(t, plan.Sales, 1)
+	assert.Equal(t, "3", plan.Sales[0].Shares.String())
+	assert.Equal(t, "0", plan.Sales[0].Tax.String())
+	assert.Equal(t, "1200", plan.Net.String())
+	assert.True(t, plan.Reached)
+}
