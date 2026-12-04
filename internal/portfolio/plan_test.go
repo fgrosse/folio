@@ -92,3 +92,25 @@ func TestPlanSale_LotAtALoss(t *testing.T) {
 	assert.Equal(t, "1200", plan.Net.String())
 	assert.True(t, plan.Reached)
 }
+
+// TestPlanSale_UnknownCost covers a lot whose cost is not known, which a plan taxes as if all its
+// shares sell for were gain: that is the most they can be taxed, so the plan does not come up short.
+// At a rate of 100% such a share nets nothing, and the plan sells all the lot has without getting
+// anywhere, rather than work out how many of them it takes.
+func TestPlanSale_UnknownCost(t *testing.T) {
+	lots := []Lot{
+		{ID: 1, Symbol: "PANW", Shares: shares("100"), Acquired: day("2024-03-15")},
+		{ID: 2, Symbol: "PANW", Shares: shares("100"), Acquired: day("2024-06-15"), Cost: shares("200")},
+	}
+
+	plan := PlanSale(lots, "PANW", shares("400"), shares("25"), shares("1000"))
+	require.Len(t, plan.Sales, 1)
+	assert.Equal(t, "4", plan.Sales[0].Shares.String())
+	assert.Equal(t, "400", plan.Sales[0].Tax.String())
+
+	plan = PlanSale(lots, "PANW", shares("400"), shares("100"), shares("1000"))
+	require.Len(t, plan.Sales, 2)
+	assert.Equal(t, "100", plan.Sales[0].Shares.String())
+	assert.Equal(t, "0", plan.Sales[0].Net().String())
+	assert.Equal(t, "5", plan.Sales[1].Shares.String())
+}

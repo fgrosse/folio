@@ -40,6 +40,9 @@ func (s PlannedSale) Net() decimal.Decimal {
 // fraction of one, and so the plan ends up a little over the target rather than short of it. The
 // oldest lot goes first: first in, first out is how the tax office counts the shares of a sale in
 // many countries.
+//
+// A lot whose cost is not known is taxed as if all its shares sell for were gain, which is the most
+// they can be taxed, so that the plan does not come up short.
 func PlanSale(lots []Lot, symbol string, price, rate, target decimal.Decimal) SalePlan {
 	lots = slices.SortedStableFunc(slices.Values(lots), func(a, b Lot) int {
 		return a.Acquired.Compare(b.Acquired)
@@ -56,7 +59,7 @@ func PlanSale(lots []Lot, symbol string, price, rate, target decimal.Decimal) Sa
 			break
 		}
 
-		sale := plannedSale(lot, decimal.Min(need.Div(netPerShare(lot, price, rate)).Ceil(), lot.Remaining()), price, rate)
+		sale := plannedSale(lot, sharesToNet(lot, need, price, rate), price, rate)
 
 		plan.Sales = append(plan.Sales, sale)
 		plan.Net = plan.Net.Add(sale.Net())
@@ -78,6 +81,18 @@ func plannedSale(lot Lot, shares, price, rate decimal.Decimal) PlannedSale {
 		Proceeds: proceeds.Round(2),
 		Tax:      GainsTax(gain, rate),
 	}
+}
+
+// sharesToNet is how many whole shares of lot it takes to net need at price, after the tax on their
+// gain at rate in percent, or all that are left of it if those are not enough. A share that nets
+// nothing, which one of unknown cost does at a rate of 100%, gets nowhere however many are sold.
+func sharesToNet(lot Lot, need, price, rate decimal.Decimal) decimal.Decimal {
+	perShare := netPerShare(lot, price, rate)
+	if !perShare.IsPositive() {
+		return lot.Remaining()
+	}
+
+	return decimal.Min(need.Div(perShare).Ceil(), lot.Remaining())
 }
 
 // netPerShare is what one share of lot leaves at price, after the tax on its gain at rate in
