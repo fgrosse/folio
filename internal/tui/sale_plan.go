@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -18,14 +19,26 @@ const salePlanRow = "%-10s  %8s  %12s  %11s  %12s"
 // the price of a share the plan is made at, a row for every lot it sells, oldest first, and what they
 // come to together. The money comes in dollars and is taxed in dollars, so only what is left after
 // the tax is in euros.
+//
+// What the plan cannot be made without, it says in an error rather than plan with a zero in its
+// place.
 func salePlanLines(p Portfolio, symbol, target string) ([]string, error) {
-	rate := p.Quotes[portfolio.EURRateSymbol].Price
-	price := p.Quotes[symbol].Price
-	gainsTax := p.GainsTaxRate.Decimal
+	exchange, hasRate := p.Quotes[portfolio.EURRateSymbol]
+	quote, hasQuote := p.Quotes[symbol]
+	rate, price, gainsTax := exchange.Price, quote.Price, p.GainsTaxRate.Decimal
 
 	euros, err := decimal.NewFromString(target)
-	if err != nil {
-		return nil, err
+	switch {
+	case !hasShares(p.Lots, symbol):
+		return nil, fmt.Errorf("no shares of %s left to sell", symbol)
+	case !hasQuote:
+		return nil, fmt.Errorf("no price of %s yet", symbol)
+	case !hasRate:
+		return nil, errors.New("no rate of the dollar in euros yet")
+	case !p.GainsTaxRate.Valid:
+		return nil, fmt.Errorf("set %s in the configuration to plan after tax", portfolio.GainsTaxRateKey)
+	case err != nil || !euros.IsPositive():
+		return nil, fmt.Errorf("%q is not an amount of euros such as 10000", target)
 	}
 
 	// A target to the cent is one that rounding the proceeds and the tax of a sale to the cent
@@ -67,4 +80,15 @@ func salePlanLines(p Portfolio, symbol, target string) ([]string, error) {
 	}
 
 	return lines, nil
+}
+
+// hasShares reports whether any of lots has shares of symbol left to sell.
+func hasShares(lots []portfolio.Lot, symbol string) bool {
+	for _, lot := range lots {
+		if lot.Symbol == symbol && lot.Remaining().IsPositive() {
+			return true
+		}
+	}
+
+	return false
 }

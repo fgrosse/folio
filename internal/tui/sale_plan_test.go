@@ -3,6 +3,7 @@ package tui
 import (
 	"testing"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -36,4 +37,61 @@ func TestSalePlanLines(t *testing.T) {
 		"Sell 5 PANW for $1,981.25, €1,618.52 after $221.99 of tax",
 		"* cost not known, taxed as if all of it were gain",
 	}, lines)
+}
+
+// TestSalePlanLines_Missing covers what a plan cannot be made without, which it says rather than
+// plan with a zero in its place: shares of the stock that are left to sell and a price of one, the
+// rate of the dollar in euros, the rate the gain is taxed at, and a target that is an amount.
+func TestSalePlanLines_Missing(t *testing.T) {
+	cases := map[string]struct {
+		change   func(p *Portfolio)
+		symbol   string
+		target   string
+		expected string
+	}{
+		"no lots of the stock": {
+			symbol: "AAPL", target: "1500",
+			expected: "no shares of AAPL left to sell",
+		},
+		"all shares sold": {
+			change: func(p *Portfolio) { p.Lots[0].Sold, p.Lots[1].Sold = p.Lots[0].Shares, p.Lots[1].Shares },
+			symbol: "PANW", target: "1500",
+			expected: "no shares of PANW left to sell",
+		},
+		"no price": {
+			change: func(p *Portfolio) { delete(p.Quotes, "PANW") },
+			symbol: "PANW", target: "1500",
+			expected: "no price of PANW yet",
+		},
+		"no exchange rate": {
+			change: func(p *Portfolio) { delete(p.Quotes, portfolio.EURRateSymbol) },
+			symbol: "PANW", target: "1500",
+			expected: "no rate of the dollar in euros yet",
+		},
+		"no gains tax rate": {
+			change: func(p *Portfolio) { p.GainsTaxRate = decimal.NullDecimal{} },
+			symbol: "PANW", target: "1500",
+			expected: "set gains-tax-rate in the configuration to plan after tax",
+		},
+		"a target that is no number": {
+			symbol: "PANW", target: "lots",
+			expected: `"lots" is not an amount of euros such as 10000`,
+		},
+		"a target of nothing": {
+			symbol: "PANW", target: "0",
+			expected: `"0" is not an amount of euros such as 10000`,
+		},
+	}
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := planPortfolio()
+			if c.change != nil {
+				c.change(&p)
+			}
+
+			_, err := salePlanLines(p, c.symbol, c.target)
+			assert.EqualError(t, err, c.expected)
+		})
+	}
 }
