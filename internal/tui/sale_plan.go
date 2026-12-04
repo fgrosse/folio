@@ -110,6 +110,11 @@ func heldShares(lots []portfolio.Lot, symbol string) decimal.Decimal {
 	return held
 }
 
+// salePlanChrome is how many lines the form that plans a sale takes besides the rows of its lots: the
+// border, the title and the fields, and of the plan the rate, the heading of the rows, the totals and
+// the footnote, with the empty lines between them.
+const salePlanChrome = 14
+
 // salePlanFieldWidth is how many columns a field of the form that plans a sale takes: enough for an
 // amount of euros and a symbol. The plan under the fields is wider, and the form is as wide as it.
 const salePlanFieldWidth = 16
@@ -138,8 +143,8 @@ func (m *SalesModel) openPlan() (tea.Model, tea.Cmd) {
 	return m, m.plan.Init()
 }
 
-// updatePlan sets the plan under the fields of the open form to what they hold now, or what the plan
-// is missing. Before an amount is typed, the form says what it is for, and before a stock is, it
+// updatePlan sets the plan under the fields of the open form to what they hold now, with as many rows
+// of lots as fit into the view, or what the plan is missing. Before an amount is typed, the form says what it is for, and before a stock is, it
 // asks which of those there are.
 func (m *SalesModel) updatePlan() {
 	if m.plan == nil {
@@ -159,7 +164,7 @@ func (m *SalesModel) updatePlan() {
 		return
 	}
 
-	lines, err := salePlanLines(m.portfolio, symbol, target, 1000)
+	lines, err := salePlanLines(m.portfolio, symbol, target, m.height-salePlanChrome)
 	if err != nil {
 		m.plan.SetBody(m.style.Error.Render(err.Error()))
 		return

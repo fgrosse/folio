@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -243,4 +244,35 @@ func TestSalePlanLines_ManyLots(t *testing.T) {
 		"and 2 more         2       $792.50       $50.82       €682.35",
 		"",
 	}, lines[3:7])
+}
+
+// TestSalesModel_PlanSaleFitsWindow covers a plan of more lots than the window has room for: the
+// form shows as many as fit and adds up the rest, so that it is no taller than the window and its
+// totals are on screen, and it fits itself again when the window changes size.
+func TestSalesModel_PlanSaleFitsWindow(t *testing.T) {
+	p := planPortfolio()
+	p.Lots = append(p.Lots,
+		portfolio.Lot{ID: 3, Symbol: "PANW", Shares: dec("1"), Acquired: day("2026-03-15"), Cost: dec("300")},
+		portfolio.Lot{ID: 4, Symbol: "PANW", Shares: dec("1"), Acquired: day("2026-04-15"), Cost: dec("300")},
+	)
+
+	store := new(MockStore)
+	store.returns(p)
+	m := NewSalesModel(store, DefaultStyle())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.Update(runCmd(t, m.Init()))
+
+	m.Update(keyPressed("a"))
+	for _, key := range keysPressed("5000") {
+		m.Update(key)
+	}
+	view := ansi.Strip(m.View().Content)
+	assert.Contains(t, view, "2026-04-15")
+	assert.NotContains(t, view, "more")
+
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 17})
+	view = ansi.Strip(m.View().Content)
+	assert.LessOrEqual(t, strings.Count(view, "\n"), 17, "the frame should fit into the window")
+	assert.Contains(t, view, "and 2 more")
+	assert.Contains(t, view, "That is 7.5 of the 7.5 PANW you hold")
 }

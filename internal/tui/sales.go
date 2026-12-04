@@ -46,6 +46,7 @@ type SalesModel struct {
 	keys      keyMap
 	table     table.Model
 	width     int            // width of the table, which the header line is spread across
+	height    int            // height of the view, which an open dialog has to fit into
 	showGrant bool           // the window has room for the column of the grant
 	showPrice bool           // the window has room for the column of the price as well
 	portfolio Portfolio      // the account as it was last loaded
@@ -168,6 +169,8 @@ func (m *SalesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layout()
 		m.table.SetWidth(m.width)
 		m.table.SetHeight(msg.Height - chromeHeight)
+		m.height = msg.Height
+		m.updatePlan()
 		return m, nil
 	case PortfolioLoadedMsg:
 		m.err = msg.err
