@@ -207,3 +207,18 @@ func TestSalesModel_PlanSaleOfSeveralStocks(t *testing.T) {
 	}
 	assert.Contains(t, ansi.Strip(m.View().Content), "Sell 5 PANW for $1,981.25")
 }
+
+// TestSalesModel_PlanSalePaste covers a target that is pasted rather than typed, which arrives as a
+// message of its own and not as key presses: the plan follows it all the same.
+func TestSalesModel_PlanSalePaste(t *testing.T) {
+	store := new(MockStore)
+	store.returns(planPortfolio())
+	m := NewSalesModel(store, DefaultStyle())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m.Update(runCmd(t, m.Init()))
+
+	m.Update(keyPressed("a"))
+	m.Update(tea.PasteMsg{Content: "1500"})
+
+	assert.Contains(t, ansi.Strip(m.View().Content), "Sell 5 PANW for $1,981.25")
+}

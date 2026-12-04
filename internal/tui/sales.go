@@ -193,9 +193,12 @@ func (m *SalesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// The ticks that blink the cursor of a field of the plan are messages like any other.
+	// The ticks that blink the cursor of a field of the plan are messages like any other, and so is
+	// what is pasted into one, which the plan follows as it does what is typed.
 	if m.plan != nil {
-		return m, m.plan.Update(msg)
+		cmd := m.plan.Update(msg)
+		m.updatePlan()
+		return m, cmd
 	}
 
 	return m, nil
