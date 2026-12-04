@@ -135,3 +135,15 @@ func TestSalesModel_PlanSale(t *testing.T) {
 	assert.False(t, m.CapturesKeys())
 	assert.NotContains(t, ansi.Strip(m.View().Content), "Plan a sale")
 }
+
+// TestSalesModel_PlanSaleHelp covers what the help says about planning a sale: the key that opens
+// the form is among those of the view, and while it is open the help is the keys of the form.
+func TestSalesModel_PlanSaleHelp(t *testing.T) {
+	m, _ := newTestingSales(t)
+	assert.Contains(t, ansi.Strip(m.View().Content), "a plan sale • d delete")
+
+	m.Update(keyPressed("a"))
+	view := ansi.Strip(m.View().Content)
+	assert.Contains(t, view, "tab next field • esc close")
+	assert.NotContains(t, view, "d delete")
+}

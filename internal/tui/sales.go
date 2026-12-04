@@ -380,9 +380,9 @@ func (m *SalesModel) headerView() string {
 }
 
 // helpView renders the keys worth knowing in two lines, as every view does: getting around on the
-// first, and what can be done to the selected sale on the second. While the question is open it
-// shows the keys that answer it instead, on one line, and leaves the second empty so that the frame
-// keeps its height.
+// first, and planning a sale and what can be done to the selected one on the second. While the
+// question or the plan is open it shows the keys that work there instead, on one line, and leaves
+// the second empty so that the frame keeps its height.
 func (m *SalesModel) helpView() string {
 	help, nav := m.table.Help, m.table.KeyMap
 
@@ -393,6 +393,16 @@ func (m *SalesModel) helpView() string {
 		}) + "\n"
 	}
 
+	if m.plan != nil {
+		return help.ShortHelpView([]key.Binding{
+			key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next field")),
+			m.keys.Close,
+		}) + "\n"
+	}
+
+	plan := m.keys.Add
+	plan.SetHelp(plan.Help().Key, "plan sale")
+
 	// The key that clears a sale takes that back on one that is cleared, and says so.
 	toggle := m.keys.Clear
 	if sale, ok := m.selected(); ok && sale.Cleared {
@@ -400,7 +410,7 @@ func (m *SalesModel) helpView() string {
 	}
 
 	return help.ShortHelpView([]key.Binding{nav.LineUp, nav.LineDown, m.keys.Quit}) + "\n" +
-		help.ShortHelpView([]key.Binding{m.keys.Delete, toggle, m.keys.ClearYear})
+		help.ShortHelpView([]key.Binding{plan, m.keys.Delete, toggle, m.keys.ClearYear})
 }
 
 // realizedSummary sums up sales as the money they brought in, the gain in it and the tax that is
