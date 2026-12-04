@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `folio self-update` updates a folio that was installed from a release to the latest one, or to a version that is given, after checking the download against the checksums of the release. `-y` skips the question it asks first. Not on Windows yet.
 - The Holdings view colors the gain of each lot: green for a gain, red for a loss, gray for none or one that is not known. The gain of the selected lot is in the color of the selection, where it is easier to read
 - `folio config color-gains false` turns those colors off, in the table and in the details of a lot
+- `a` in the Sales view plans a sale: type how much it should leave after tax, in euros, and it shows which shares to sell, oldest lot first, with what they bring in, the tax on their gain and the net in euros, at today's price and rate of the dollar. It records nothing
 
 ## [v1.1.0] - 2026-10-06
 This release is about tax. folio now estimates what the account is worth after it: what is left of
