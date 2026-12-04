@@ -19,9 +19,9 @@ const salePlanRow = "%-10s  %8s  %12s  %11s  %12s"
 
 // salePlanLines says how to sell shares of symbol so that what they bring in comes to target euros
 // after the tax on their gain, as the dialog that plans a sale shows it: the rate of the dollar and
-// the price of a share the plan is made at, a row for every lot it sells, oldest first, and what they
-// come to together, and how much of the shares of the stock that are held the plan sells. The money comes in dollars and is taxed in dollars, so only what is left after
-// the tax is in euros.
+// the price of a share the plan is made at, a row for every lot it sells, oldest first, what they
+// come to together, and how much of the shares of the stock that are held the plan sells. The money
+// comes in dollars and is taxed in dollars, so only what is left after the tax is in euros.
 //
 // What the plan cannot be made without, it says in an error rather than plan with a zero in its
 // place.
