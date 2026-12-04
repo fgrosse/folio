@@ -1,6 +1,8 @@
 package portfolio
 
 import (
+	"slices"
+
 	"github.com/shopspring/decimal"
 )
 
@@ -35,8 +37,14 @@ func (s PlannedSale) Net() decimal.Decimal {
 
 // PlanSale plans selling shares of symbol at price until what they bring in, less the tax on their
 // gain at rate in percent, comes to target. It sells whole shares, since most brokers sell no
-// fraction of one, and so the plan ends up a little over the target rather than short of it.
+// fraction of one, and so the plan ends up a little over the target rather than short of it. The
+// oldest lot goes first: first in, first out is how the tax office counts the shares of a sale in
+// many countries.
 func PlanSale(lots []Lot, symbol string, price, rate, target decimal.Decimal) SalePlan {
+	lots = slices.SortedStableFunc(slices.Values(lots), func(a, b Lot) int {
+		return a.Acquired.Compare(b.Acquired)
+	})
+
 	var plan SalePlan
 	for _, lot := range lots {
 		need := target.Sub(plan.Net)

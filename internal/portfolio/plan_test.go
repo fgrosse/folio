@@ -47,3 +47,18 @@ func TestPlanSale_SeveralLots(t *testing.T) {
 	assert.Equal(t, "1075", plan.Net.String())
 	assert.True(t, plan.Reached)
 }
+
+// TestPlanSale_OldestFirst covers the order the lots are sold in, which is the order they were
+// acquired in, whatever the order they come in: first in, first out is how the tax office counts
+// the shares of a sale in many countries.
+func TestPlanSale_OldestFirst(t *testing.T) {
+	lots := []Lot{
+		{ID: 2, Symbol: "PANW", Shares: shares("100"), Acquired: day("2024-06-15"), Cost: shares("300")},
+		{ID: 1, Symbol: "PANW", Shares: shares("100"), Acquired: day("2024-03-15"), Cost: shares("200")},
+	}
+
+	plan := PlanSale(lots, "PANW", shares("400"), shares("25"), shares("1000"))
+
+	require.Len(t, plan.Sales, 1)
+	assert.Equal(t, 1, plan.Sales[0].Lot.ID)
+}
