@@ -13,9 +13,9 @@ import (
 	"github.com/fgrosse/folio/internal/portfolio"
 )
 
-// salePlanRow lays out a row of the plan of a sale: the day the lot was acquired, the shares to sell
-// of it, what they bring in, the tax on their gain and what is left in euros.
-const salePlanRow = "%-10s  %8s  %12s  %11s  %12s"
+// salePlanColumns lays out a row of the plan of a sale: the day the lot was acquired, the shares to
+// sell of it, what they bring in, the tax on their gain and what is left in euros.
+const salePlanColumns = "%-10s  %8s  %12s  %11s  %12s"
 
 // salePlanLines says how to sell shares of symbol so that what they bring in comes to target euros
 // after the tax on their gain, as the dialog that plans a sale shows it: the rate of the dollar and
@@ -23,9 +23,13 @@ const salePlanRow = "%-10s  %8s  %12s  %11s  %12s"
 // come to together, and how much of the shares of the stock that are held the plan sells. The money
 // comes in dollars and is taxed in dollars, so only what is left after the tax is in euros.
 //
+// The plan has at most maxRows rows of lots, so that it fits into the window. The last of them adds
+// up the lots that do not fit, which keeps every share of the plan in a row and the totals under
+// them on screen.
+//
 // What the plan cannot be made without, it says in an error rather than plan with a zero in its
 // place. A price or a rate of zero, which a source of quotes can answer, is no better than none.
-func salePlanLines(p Portfolio, symbol, target string) ([]string, error) {
+func salePlanLines(p Portfolio, symbol, target string, maxRows int) ([]string, error) {
 	exchange, hasRate := p.Quotes[portfolio.EURRateSymbol]
 	quote, hasQuote := p.Quotes[symbol]
 	rate, price, gainsTax := exchange.Price, quote.Price, p.GainsTaxRate.Decimal
@@ -52,29 +56,30 @@ func salePlanLines(p Portfolio, symbol, target string) ([]string, error) {
 	lines := []string{
 		fmt.Sprintf("1 USD = %s EUR · %s at %s · gains tax %s%%", rate, symbol, portfolio.FormatUSD(price), gainsTax),
 		"",
-		fmt.Sprintf(salePlanRow, "Acquired", "Shares", "Proceeds", "Tax", "Net"),
+		fmt.Sprintf(salePlanColumns, "Acquired", "Shares", "Proceeds", "Tax", "Net"),
 	}
 
-	var shares, proceeds, tax decimal.Decimal
-	var uncosted bool
-	for _, sale := range plan.Sales {
-		shares = shares.Add(sale.Shares)
-		proceeds = proceeds.Add(sale.Proceeds)
-		tax = tax.Add(sale.Tax)
+	// The rows that fit are one for every lot, and if they are not enough, the last of them is all
+	// the rest. There is always one row at least, however small the window.
+	shown := len(plan.Sales)
+	if shown > maxRows {
+		shown = max(maxRows, 2) - 1
+	}
 
-		saleTax := portfolio.FormatUSD(sale.Tax)
-		if sale.Lot.Cost.IsZero() {
-			saleTax += "*"
-			uncosted = true
+	var all, rest salePlanRow
+	for i, sale := range plan.Sales {
+		all.add(sale)
+		if i >= shown {
+			rest.add(sale)
+			continue
 		}
 
-		lines = append(lines, fmt.Sprintf(salePlanRow,
-			sale.Lot.Acquired.Format(time.DateOnly),
-			sale.Shares,
-			portfolio.FormatUSD(sale.Proceeds),
-			saleTax,
-			portfolio.FormatEUR(sale.Net().Mul(rate)),
-		))
+		var row salePlanRow
+		row.add(sale)
+		lines = append(lines, row.row(sale.Lot.Acquired.Format(time.DateOnly), rate))
+	}
+	if rest.lots > 0 {
+		lines = append(lines, rest.row(fmt.Sprintf("and %d more", rest.lots), rate))
 	}
 
 	// Short of the target, the plan sells all there is, and the summary says that it is not enough.
@@ -83,10 +88,10 @@ func salePlanLines(p Portfolio, symbol, target string) ([]string, error) {
 		summary = "All %s %s sell for %s, only %s after %s of tax"
 	}
 	lines = append(lines, "", fmt.Sprintf(summary,
-		shares, symbol, portfolio.FormatUSD(proceeds), portfolio.FormatEUR(plan.Net.Mul(rate)), portfolio.FormatUSD(tax)))
+		all.shares, symbol, portfolio.FormatUSD(all.proceeds), portfolio.FormatEUR(all.net.Mul(rate)), portfolio.FormatUSD(all.tax)))
 	lines = append(lines, fmt.Sprintf("That is %s of the %s %s you hold, %s%%",
-		shares, held, symbol, shares.Div(held).Mul(decimal.NewFromInt(100)).StringFixed(1)))
-	if uncosted {
+		all.shares, held, symbol, all.shares.Div(held).Mul(decimal.NewFromInt(100)).StringFixed(1)))
+	if all.uncosted {
 		lines = append(lines, "* cost not known, taxed as if all of it were gain")
 	}
 
@@ -154,7 +159,7 @@ func (m *SalesModel) updatePlan() {
 		return
 	}
 
-	lines, err := salePlanLines(m.portfolio, symbol, target)
+	lines, err := salePlanLines(m.portfolio, symbol, target, 1000)
 	if err != nil {
 		m.plan.SetBody(m.style.Error.Render(err.Error()))
 		return
@@ -173,4 +178,33 @@ func heldSymbols(lots []portfolio.Lot) []string {
 	}
 
 	return symbols
+}
+
+// A salePlanRow adds up planned sales of one or more lots, for a row of the plan or its total.
+type salePlanRow struct {
+	lots                       int
+	shares, proceeds, tax, net decimal.Decimal
+	uncosted                   bool // a lot of unknown cost is among them, which is taxed as if all were gain
+}
+
+// add counts sale among the sales of the row.
+func (r *salePlanRow) add(sale portfolio.PlannedSale) {
+	r.lots++
+	r.shares = r.shares.Add(sale.Shares)
+	r.proceeds = r.proceeds.Add(sale.Proceeds)
+	r.tax = r.tax.Add(sale.Tax)
+	r.net = r.net.Add(sale.Net())
+	r.uncosted = r.uncosted || sale.Lot.Cost.IsZero()
+}
+
+// row renders the row under label, with what is left after the tax in euros at rate. Its tax is
+// marked if a lot of unknown cost is among its sales, for the footnote that says what that means.
+func (r salePlanRow) row(label string, rate decimal.Decimal) string {
+	tax := portfolio.FormatUSD(r.tax)
+	if r.uncosted {
+		tax += "*"
+	}
+
+	return fmt.Sprintf(salePlanColumns,
+		label, r.shares, portfolio.FormatUSD(r.proceeds), tax, portfolio.FormatEUR(r.net.Mul(rate)))
 }

@@ -29,7 +29,7 @@ func planPortfolio() Portfolio {
 // the first lot do not reach, so 2 of the second follow. Its cost is not known, so its shares are
 // taxed as if all of what they sell for were gain, which a footnote says.
 func TestSalePlanLines(t *testing.T) {
-	lines, err := salePlanLines(planPortfolio(), "PANW", "1500")
+	lines, err := salePlanLines(planPortfolio(), "PANW", "1500", 10)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{
@@ -108,7 +108,7 @@ func TestSalePlanLines_Missing(t *testing.T) {
 				c.change(&p)
 			}
 
-			_, err := salePlanLines(p, c.symbol, c.target)
+			_, err := salePlanLines(p, c.symbol, c.target, 10)
 			assert.EqualError(t, err, c.expected)
 		})
 	}
@@ -117,7 +117,7 @@ func TestSalePlanLines_Missing(t *testing.T) {
 // TestSalePlanLines_NotReached covers a target that all the shares there are to sell do not come
 // to: the plan sells every one of them, and says that they leave less than the target.
 func TestSalePlanLines_NotReached(t *testing.T) {
-	lines, err := salePlanLines(planPortfolio(), "PANW", "5000")
+	lines, err := salePlanLines(planPortfolio(), "PANW", "5000", 10)
 	require.NoError(t, err)
 
 	assert.Contains(t, lines, "All 5.5 PANW sell for $2,179.38, only €1,752.67 after $274.30 of tax")
@@ -221,4 +221,26 @@ func TestSalesModel_PlanSalePaste(t *testing.T) {
 	m.Update(tea.PasteMsg{Content: "1500"})
 
 	assert.Contains(t, ansi.Strip(m.View().Content), "Sell 5 PANW for $1,981.25")
+}
+
+// TestSalePlanLines_ManyLots covers a plan of more lots than there are rows for: the last row adds
+// up the lots that do not fit, so that the plan stays as high as the window has room for and every
+// share of it is still in a row. The two lots of a share each that come after the first two are
+// such a row here.
+func TestSalePlanLines_ManyLots(t *testing.T) {
+	p := planPortfolio()
+	p.Lots = append(p.Lots,
+		portfolio.Lot{ID: 3, Symbol: "PANW", Shares: dec("1"), Acquired: day("2026-03-15"), Cost: dec("300")},
+		portfolio.Lot{ID: 4, Symbol: "PANW", Shares: dec("1"), Acquired: day("2026-04-15"), Cost: dec("300")},
+	)
+
+	lines, err := salePlanLines(p, "PANW", "5000", 3)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{
+		"2026-01-15         3     $1,188.75       $12.77     €1,081.90",
+		"2026-02-15       2.5       $990.63     $261.53*       €670.77",
+		"and 2 more         2       $792.50       $50.82       €682.35",
+		"",
+	}, lines[3:7])
 }
