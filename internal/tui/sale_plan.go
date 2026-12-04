@@ -130,7 +130,8 @@ func (m *SalesModel) openPlan() (tea.Model, tea.Cmd) {
 }
 
 // updatePlan sets the plan under the fields of the open form to what they hold now, or what the plan
-// is missing. Before an amount is typed, the form says what it is for.
+// is missing. Before an amount is typed, the form says what it is for, and before a stock is, it
+// asks which of those there are.
 func (m *SalesModel) updatePlan() {
 	if m.plan == nil {
 		return
@@ -140,6 +141,12 @@ func (m *SalesModel) updatePlan() {
 	target, symbol := strings.TrimSpace(values[0]), strings.ToUpper(strings.TrimSpace(values[1]))
 	if target == "" {
 		m.plan.SetBody(m.style.Hint.Render("How much should the sale leave after tax?"))
+		return
+	}
+
+	if symbol == "" {
+		question := "Which stock to sell: " + strings.Join(heldSymbols(m.portfolio.Lots), " or ") + "?"
+		m.plan.SetBody(m.style.Hint.Render(question))
 		return
 	}
 

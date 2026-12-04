@@ -166,3 +166,30 @@ func TestSalesModel_RenderPlan(t *testing.T) {
 
 	golden.RequireEqual(t, ansi.Strip(m.View().Content))
 }
+
+// TestSalesModel_PlanSaleOfSeveralStocks covers planning a sale in an account with shares of more
+// than one stock: the form leaves the stock to the user, asks for it and names those there are, and
+// takes it in capitals however it is typed.
+func TestSalesModel_PlanSaleOfSeveralStocks(t *testing.T) {
+	p := planPortfolio()
+	p.Lots = append(p.Lots, portfolio.Lot{ID: 3, Symbol: "AAPL", Shares: dec("10"), Acquired: day("2025-05-02"), Cost: dec("180")})
+	p.Quotes["AAPL"] = portfolio.Quote{Symbol: "AAPL", Price: dec("230"), Currency: "USD"}
+
+	store := new(MockStore)
+	store.returns(p)
+	m := NewSalesModel(store, DefaultStyle())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m.Update(runCmd(t, m.Init()))
+
+	m.Update(keyPressed("a"))
+	for _, key := range keysPressed("1500") {
+		m.Update(key)
+	}
+	assert.Contains(t, ansi.Strip(m.View().Content), "Which stock to sell: PANW or AAPL?")
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	for _, key := range keysPressed("panw") {
+		m.Update(key)
+	}
+	assert.Contains(t, ansi.Strip(m.View().Content), "Sell 5 PANW for $1,981.25")
+}
