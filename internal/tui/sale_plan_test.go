@@ -3,6 +3,9 @@ package tui
 import (
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -103,4 +106,32 @@ func TestSalePlanLines_NotReached(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Contains(t, lines, "All 5.5 PANW sell for $2,179.38, only €1,752.67 after $274.30 of tax")
+}
+
+// TestSalesModel_PlanSale covers planning a sale from the Sales view: the add key opens a form that
+// asks for the net amount in euros and the stock, which is filled in if the account holds only one,
+// and the plan under it follows what is typed. While it is open the keyboard is the form's, and esc
+// closes it again.
+func TestSalesModel_PlanSale(t *testing.T) {
+	store := new(MockStore)
+	store.returns(planPortfolio())
+	m := NewSalesModel(store, DefaultStyle())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m.Update(runCmd(t, m.Init()))
+
+	m.Update(keyPressed("a"))
+	require.True(t, m.CapturesKeys())
+	assert.Contains(t, ansi.Strip(m.View().Content), "Plan a sale")
+
+	for _, key := range keysPressed("1500") {
+		m.Update(key)
+	}
+	view := ansi.Strip(m.View().Content)
+	assert.Contains(t, view, "Symbol     PANW")
+	assert.Contains(t, view, "Sell 5 PANW for $1,981.25, €1,618.52 after $221.99 of tax")
+
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m.Update(runCmd(t, cmd))
+	assert.False(t, m.CapturesKeys())
+	assert.NotContains(t, ansi.Strip(m.View().Content), "Plan a sale")
 }

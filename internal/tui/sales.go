@@ -52,6 +52,7 @@ type SalesModel struct {
 	err       error          // why the last load failed or had no fresh quotes, nil unless it did
 	confirm   *ConfirmDialog // the dialog asking whether to delete or clear sales, nil unless it is open
 	confirms  string         // what a yes to that dialog does, in a word for the help
+	plan      *FormDialog    // the form that plans a sale, nil unless it is open
 }
 
 // ClearSalesMsg reports that the user confirmed marking the sales with the given IDs as cleared.
@@ -148,7 +149,7 @@ func (m *SalesModel) Title() string {
 // CapturesKeys implements KeyCapturer: while the question is open the keyboard belongs to it, down
 // to the keys that would otherwise switch views.
 func (m *SalesModel) CapturesKeys() bool {
-	return m.confirm != nil
+	return m.confirm != nil || m.plan != nil
 }
 
 // Init implements tea.Model by loading the portfolio.
@@ -175,6 +176,7 @@ func (m *SalesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = msg.quotesErr
 			m.portfolio = msg.portfolio
 			m.updateRows()
+			m.updatePlan()
 		}
 		return m, nil
 	case DeleteSaleMsg:
@@ -186,6 +188,14 @@ func (m *SalesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ConfirmCanceledMsg:
 		m.confirm = nil
 		return m, nil
+	case FormCanceledMsg:
+		m.plan = nil
+		return m, nil
+	}
+
+	// The ticks that blink the cursor of a field of the plan are messages like any other.
+	if m.plan != nil {
+		return m, m.plan.Update(msg)
 	}
 
 	return m, nil
@@ -200,9 +210,17 @@ func (m *SalesModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.confirm.HandleKeyPress(msg)
 	}
 
+	if m.plan != nil {
+		cmd := m.plan.HandleKeyPress(msg)
+		m.updatePlan()
+		return m, cmd
+	}
+
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
+	case key.Matches(msg, m.keys.Add):
+		return m.openPlan()
 	case key.Matches(msg, m.keys.Delete):
 		return m.askToDelete()
 	case key.Matches(msg, m.keys.Clear):
@@ -331,11 +349,17 @@ func (m *SalesModel) View() tea.View {
 		m.helpView()
 
 	layers := []*lipgloss.Layer{lipgloss.NewLayer(frame)}
-	if m.confirm != nil {
-		// The question floats centered in front of the table, as those of the other views do.
-		dialog := m.confirm.Layer()
-		dialog.X((lipgloss.Width(frame) - dialog.Width()) / 2)
-		dialog.Y((lipgloss.Height(frame) - dialog.Height()) / 2)
+	var dialog *lipgloss.Layer
+	switch {
+	case m.confirm != nil:
+		dialog = m.confirm.Layer()
+	case m.plan != nil:
+		dialog = m.plan.Layer()
+	}
+	if dialog != nil {
+		// The dialog floats centered in front of the table, as those of the other views do.
+		dialog.X(max(0, (lipgloss.Width(frame)-dialog.Width())/2))
+		dialog.Y(max(0, (lipgloss.Height(frame)-dialog.Height())/2))
 		layers = append(layers, dialog)
 	}
 

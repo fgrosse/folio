@@ -3,8 +3,11 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/shopspring/decimal"
 
 	"github.com/fgrosse/folio/internal/portfolio"
@@ -96,4 +99,67 @@ func hasShares(lots []portfolio.Lot, symbol string) bool {
 	}
 
 	return false
+}
+
+// salePlanFieldWidth is how many columns a field of the form that plans a sale takes: enough for an
+// amount of euros and a symbol. The plan under the fields is wider, and the form is as wide as it.
+const salePlanFieldWidth = 16
+
+// openPlan opens the form that plans a sale: how much money it should leave after tax, in euros,
+// and the stock to sell, which is filled in if the account has shares of only one left. What the
+// plan is follows what is typed, under the fields, and the form saves nothing: a sale is recorded
+// from its lot in the Holdings view once it is made, at the price it was made at.
+func (m *SalesModel) openPlan() (tea.Model, tea.Cmd) {
+	var symbol string
+	if symbols := heldSymbols(m.portfolio.Lots); len(symbols) == 1 {
+		symbol = symbols[0]
+	}
+
+	fields := []FormField{
+		{Label: "Net (EUR)", Placeholder: "10000"},
+		{Label: "Symbol", Placeholder: "PANW", Value: symbol},
+	}
+
+	// The form is there to be read, so confirming it closes it as esc does.
+	closePlan := func([]string) (tea.Msg, error) { return FormCanceledMsg{}, nil }
+
+	m.plan = NewFormDialog("Plan a sale", fields, closePlan, salePlanFieldWidth, m.style)
+	m.updatePlan()
+
+	return m, m.plan.Init()
+}
+
+// updatePlan sets the plan under the fields of the open form to what they hold now, or what the plan
+// is missing. Before an amount is typed, the form says what it is for.
+func (m *SalesModel) updatePlan() {
+	if m.plan == nil {
+		return
+	}
+
+	values := m.plan.Values()
+	target, symbol := strings.TrimSpace(values[0]), strings.ToUpper(strings.TrimSpace(values[1]))
+	if target == "" {
+		m.plan.SetBody(m.style.Hint.Render("How much should the sale leave after tax?"))
+		return
+	}
+
+	lines, err := salePlanLines(m.portfolio, symbol, target)
+	if err != nil {
+		m.plan.SetBody(m.style.Error.Render(err.Error()))
+		return
+	}
+
+	m.plan.SetBody(strings.Join(lines, "\n"))
+}
+
+// heldSymbols returns the stocks that lots have shares of left, each once, in the order of the lots.
+func heldSymbols(lots []portfolio.Lot) []string {
+	var symbols []string
+	for _, lot := range lots {
+		if lot.Remaining().IsPositive() && !slices.Contains(symbols, lot.Symbol) {
+			symbols = append(symbols, lot.Symbol)
+		}
+	}
+
+	return symbols
 }
