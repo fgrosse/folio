@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/exp/golden"
 
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
@@ -146,4 +147,22 @@ func TestSalesModel_PlanSaleHelp(t *testing.T) {
 	view := ansi.Strip(m.View().Content)
 	assert.Contains(t, view, "tab next field • esc close")
 	assert.NotContains(t, view, "d delete")
+}
+
+// TestSalesModel_RenderPlan is the frame of the Sales view with a sale being planned: the form
+// floats in front of the table, with the plan of what is typed under its fields, and the keys of the
+// form are underneath.
+func TestSalesModel_RenderPlan(t *testing.T) {
+	store := new(MockStore)
+	store.returns(planPortfolio())
+	m := NewSalesModel(store, DefaultStyle())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m.Update(runCmd(t, m.Init()))
+
+	m.Update(keyPressed("a"))
+	for _, key := range keysPressed("1500") {
+		m.Update(key)
+	}
+
+	golden.RequireEqual(t, ansi.Strip(m.View().Content))
 }
