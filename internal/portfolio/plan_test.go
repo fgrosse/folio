@@ -129,3 +129,21 @@ func TestPlanSale_CentBoundary(t *testing.T) {
 	assert.Equal(t, "347.2", plan.Net.String())
 	assert.True(t, plan.Reached)
 }
+
+// TestPlanSale_WholeOrder covers lots of a fraction of a share, which an employer's plan releases:
+// the whole shares are those of the order, not of every lot, and the broker takes them from the
+// lots oldest first. 3 shares reach $300, which are the 2.5 of the first lot and half of one of the
+// second.
+func TestPlanSale_WholeOrder(t *testing.T) {
+	lots := []Lot{
+		{ID: 1, Symbol: "PANW", Shares: shares("2.5"), Acquired: day("2024-03-15"), Cost: shares("100")},
+		{ID: 2, Symbol: "PANW", Shares: shares("10"), Acquired: day("2024-06-15"), Cost: shares("100")},
+	}
+
+	plan := PlanSale(lots, "PANW", shares("100"), shares("0"), shares("300"))
+
+	require.Len(t, plan.Sales, 2)
+	assert.Equal(t, "2.5", plan.Sales[0].Shares.String())
+	assert.Equal(t, "0.5", plan.Sales[1].Shares.String())
+	assert.Equal(t, "300", plan.Net.String())
+}
