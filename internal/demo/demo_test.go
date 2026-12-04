@@ -44,6 +44,7 @@ func TestFill(t *testing.T) {
 		require.NoError(t, err)
 		quotes, err := store.Quotes()
 		require.NoError(t, err)
+		require.Contains(t, quotes, portfolio.EURRateSymbol, "seed %d: the account should have a rate of the dollar in euros to plan a sale in", seed)
 		taxRate, err := store.GetConfig(portfolio.TaxRateKey)
 		require.NoError(t, err, "seed %d: the account should have a tax rate", seed)
 		gainsTaxRate, err := store.GetConfig(portfolio.GainsTaxRateKey)

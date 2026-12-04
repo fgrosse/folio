@@ -41,8 +41,9 @@ var (
 // Fill writes a made-up account to store, as it could look on the day today: someone's stock from
 // work, in a grant that came with the job and vests every quarter and a second that pays out every
 // month, most of what has vested released and some of it sold, and a little stock they bought
-// themselves. Every stock in it gets a quote, so the account has its values without a network, and
-// the account gets a tax rate, so that the vests have a value after tax.
+// themselves. Every stock in it gets a quote, and so does the dollar in euros, so the account has its
+// values without a network, and the account gets a tax rate, so that the vests have a value after
+// tax.
 //
 // What the account holds comes out of rng, so two accounts of the same random numbers are the same
 // account, and others differ in the stock, the size and the age of everything. store should be
@@ -73,6 +74,12 @@ func Fill(store Store, rng *rand.Rand, today time.Time) error {
 
 	if err := g.sell(); err != nil {
 		return fmt.Errorf("save sale: %w", err)
+	}
+
+	// The rate comes last of what is random, so that it leaves the account of every seed as it was
+	// before there was a rate.
+	if err := g.saveEURRate(); err != nil {
+		return fmt.Errorf("save rate of the dollar in euros: %w", err)
 	}
 
 	if err := store.SetConfig(portfolio.TaxRateKey, taxRate); err != nil {
@@ -113,6 +120,17 @@ func (g *generator) saveQuote(s stock) error {
 		PreviousClose: dollars(s.price * g.between(0.98, 1.02)),
 		Currency:      "USD",
 		At:            g.today,
+	})
+}
+
+// saveEURRate saves a quote of the dollar in euros, near what it has been in the last years, so that
+// a sale can be planned in euros without a network.
+func (g *generator) saveEURRate() error {
+	return g.store.SaveQuote(portfolio.Quote{
+		Symbol:   portfolio.EURRateSymbol,
+		Price:    decimal.NewFromFloat(g.between(0.85, 0.95)).Round(4),
+		Currency: "EUR",
+		At:       g.today,
 	})
 }
 
