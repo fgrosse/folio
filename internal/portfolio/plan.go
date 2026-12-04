@@ -25,7 +25,10 @@ type PlannedSale struct {
 	Lot    Lot
 	Shares decimal.Decimal
 
-	// Proceeds is what the shares sell for, and Tax the tax on their gain, each to the cent.
+	// Proceeds is what the shares sell for, not rounded to the cent: a broker rounds what the
+	// shares of the whole order sell for, and the shares of a lot rounded on their own could add up
+	// to a cent more than that. Tax is the tax on their gain, to the cent, since every lot is taxed
+	// on its own gain.
 	Proceeds decimal.Decimal
 	Tax      decimal.Decimal
 }
@@ -85,13 +88,12 @@ func PlanSale(lots []Lot, symbol string, price, rate, target decimal.Decimal) Sa
 
 // plannedSale is the sale of shares of lot at price, taxed at rate in percent.
 func plannedSale(lot Lot, shares, price, rate decimal.Decimal) PlannedSale {
-	proceeds := shares.Mul(price)
 	gain := shares.Mul(price.Sub(lot.Cost))
 
 	return PlannedSale{
 		Lot:      lot,
 		Shares:   shares,
-		Proceeds: proceeds.Round(2),
+		Proceeds: shares.Mul(price),
 		Tax:      GainsTax(gain, rate),
 	}
 }

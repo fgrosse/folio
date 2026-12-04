@@ -162,3 +162,20 @@ func TestPlanSale_WholeOrderPastTheTarget(t *testing.T) {
 	assert.Equal(t, "300", plan.Net.String())
 	assert.True(t, plan.Reached)
 }
+
+func TestPlanSale_ProceedsOfTheWholeOrder(t *testing.T) {
+	// Each half share sells for $50.035, which is $50.04 to the cent, but the order of one share
+	// brings in $100.07, a cent short of the target.
+	lots := []Lot{
+		{ID: 1, Symbol: "PANW", Shares: shares("0.5"), Acquired: day("2024-03-15"), Cost: shares("100")},
+		{ID: 2, Symbol: "PANW", Shares: shares("0.5"), Acquired: day("2024-06-15"), Cost: shares("100")},
+		{ID: 3, Symbol: "PANW", Shares: shares("10"), Acquired: day("2024-09-15"), Cost: shares("100")},
+	}
+
+	plan := PlanSale(lots, "PANW", shares("100.07"), shares("0"), shares("100.08"))
+
+	require.Len(t, plan.Sales, 3)
+	assert.Equal(t, "1", plan.Sales[2].Shares.String())
+	assert.Equal(t, "200.14", plan.Net.String())
+	assert.True(t, plan.Reached)
+}
