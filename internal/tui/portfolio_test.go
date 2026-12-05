@@ -26,17 +26,18 @@ func (q quotes) Quote(_ context.Context, symbol string) (portfolio.Quote, error)
 }
 
 // TestRefreshQuotesCmd covers how the views come by fresh prices: the command asks the quoter for a
-// quote of every stock in the account, saves each to the store, which is the cache the next start
-// opens with, and then loads the portfolio, so that what the views are sent has the new prices.
+// quote of every stock in the account and of the dollar in euros, saves each to the store, which is
+// the cache the next start opens with, and then loads the portfolio, so that what the views are sent
+// has the new prices.
 func TestRefreshQuotesCmd(t *testing.T) {
 	p := testPortfolio()
-	fresh := portfolio.Quote{Symbol: "PANW", Price: dec("401.5"), Currency: "USD"}
 
 	store := new(MockStore)
 	store.returns(p)
-	store.On("SaveQuote", fresh).Return(nil)
+	store.On("SaveQuote", portfolio.Quote{Symbol: "PANW", Price: dec("401.5"), Currency: "USD"}).Return(nil)
+	store.On("SaveQuote", portfolio.Quote{Symbol: portfolio.EURRateSymbol, Price: dec("0.9231"), Currency: "USD"}).Return(nil)
 
-	msg := runCmd(t, refreshQuotesCmd(store, quotes{"PANW": "401.5"}))
+	msg := runCmd(t, refreshQuotesCmd(store, quotes{"PANW": "401.5", portfolio.EURRateSymbol: "0.9231"}))
 
 	loaded, ok := msg.(PortfolioLoadedMsg)
 	require.True(t, ok, "the command should report a loaded portfolio, not %T", msg)

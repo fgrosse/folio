@@ -49,3 +49,9 @@ func FetchQuotes(ctx context.Context, quoter Quoter, symbols []string) (map[stri
 
 	return quotes, errors.Join(errs...)
 }
+
+// EURRateSymbol is the symbol whose quote is the price of one US dollar in euros, the rate that
+// turns what the account is worth in the currency its stock trades in into the one money is spent
+// in, in Europe. A source of quotes serves it as it does the price of a share, and the store
+// caches it among them.
+const EURRateSymbol = "EUR=X"

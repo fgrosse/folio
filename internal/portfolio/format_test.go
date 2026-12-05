@@ -31,3 +31,11 @@ func TestFormatUSD(t *testing.T) {
 		})
 	}
 }
+
+// TestFormatEUR covers how an amount of money reads in euros, which is the way it does in dollars
+// but for the sign of the currency: a sale planned in euros sits next to its dollars, and the two
+// read alike.
+func TestFormatEUR(t *testing.T) {
+	assert.Equal(t, "€1,234,567.80", FormatEUR(shares("1234567.8")))
+	assert.Equal(t, "-€12.35", FormatEUR(shares("-12.345")))
+}

@@ -46,12 +46,14 @@ type SalesModel struct {
 	keys      keyMap
 	table     table.Model
 	width     int            // width of the table, which the header line is spread across
+	height    int            // height of the view, which an open dialog has to fit into
 	showGrant bool           // the window has room for the column of the grant
 	showPrice bool           // the window has room for the column of the price as well
 	portfolio Portfolio      // the account as it was last loaded
 	err       error          // why the last load failed or had no fresh quotes, nil unless it did
 	confirm   *ConfirmDialog // the dialog asking whether to delete or clear sales, nil unless it is open
 	confirms  string         // what a yes to that dialog does, in a word for the help
+	plan      *FormDialog    // the form that plans a sale, nil unless it is open
 }
 
 // ClearSalesMsg reports that the user confirmed marking the sales with the given IDs as cleared.
@@ -148,7 +150,7 @@ func (m *SalesModel) Title() string {
 // CapturesKeys implements KeyCapturer: while the question is open the keyboard belongs to it, down
 // to the keys that would otherwise switch views.
 func (m *SalesModel) CapturesKeys() bool {
-	return m.confirm != nil
+	return m.confirm != nil || m.plan != nil
 }
 
 // Init implements tea.Model by loading the portfolio.
@@ -167,6 +169,8 @@ func (m *SalesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layout()
 		m.table.SetWidth(m.width)
 		m.table.SetHeight(msg.Height - chromeHeight)
+		m.height = msg.Height
+		m.updatePlan()
 		return m, nil
 	case PortfolioLoadedMsg:
 		m.err = msg.err
@@ -175,6 +179,7 @@ func (m *SalesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = msg.quotesErr
 			m.portfolio = msg.portfolio
 			m.updateRows()
+			m.updatePlan()
 		}
 		return m, nil
 	case DeleteSaleMsg:
@@ -186,6 +191,17 @@ func (m *SalesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ConfirmCanceledMsg:
 		m.confirm = nil
 		return m, nil
+	case FormCanceledMsg:
+		m.plan = nil
+		return m, nil
+	}
+
+	// The ticks that blink the cursor of a field of the plan are messages like any other, and so is
+	// what is pasted into one, which the plan follows as it does what is typed.
+	if m.plan != nil {
+		cmd := m.plan.Update(msg)
+		m.updatePlan()
+		return m, cmd
 	}
 
 	return m, nil
@@ -200,9 +216,17 @@ func (m *SalesModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.confirm.HandleKeyPress(msg)
 	}
 
+	if m.plan != nil {
+		cmd := m.plan.HandleKeyPress(msg)
+		m.updatePlan()
+		return m, cmd
+	}
+
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
+	case key.Matches(msg, m.keys.Add):
+		return m.openPlan()
 	case key.Matches(msg, m.keys.Delete):
 		return m.askToDelete()
 	case key.Matches(msg, m.keys.Clear):
@@ -331,11 +355,17 @@ func (m *SalesModel) View() tea.View {
 		m.helpView()
 
 	layers := []*lipgloss.Layer{lipgloss.NewLayer(frame)}
-	if m.confirm != nil {
-		// The question floats centered in front of the table, as those of the other views do.
-		dialog := m.confirm.Layer()
-		dialog.X((lipgloss.Width(frame) - dialog.Width()) / 2)
-		dialog.Y((lipgloss.Height(frame) - dialog.Height()) / 2)
+	var dialog *lipgloss.Layer
+	switch {
+	case m.confirm != nil:
+		dialog = m.confirm.Layer()
+	case m.plan != nil:
+		dialog = m.plan.Layer()
+	}
+	if dialog != nil {
+		// The dialog floats centered in front of the table, as those of the other views do.
+		dialog.X(max(0, (lipgloss.Width(frame)-dialog.Width())/2))
+		dialog.Y(max(0, (lipgloss.Height(frame)-dialog.Height())/2))
 		layers = append(layers, dialog)
 	}
 
@@ -356,9 +386,9 @@ func (m *SalesModel) headerView() string {
 }
 
 // helpView renders the keys worth knowing in two lines, as every view does: getting around on the
-// first, and what can be done to the selected sale on the second. While the question is open it
-// shows the keys that answer it instead, on one line, and leaves the second empty so that the frame
-// keeps its height.
+// first, and planning a sale and what can be done to the selected one on the second. While the
+// question or the plan is open it shows the keys that work there instead, on one line, and leaves
+// the second empty so that the frame keeps its height.
 func (m *SalesModel) helpView() string {
 	help, nav := m.table.Help, m.table.KeyMap
 
@@ -369,6 +399,16 @@ func (m *SalesModel) helpView() string {
 		}) + "\n"
 	}
 
+	if m.plan != nil {
+		return help.ShortHelpView([]key.Binding{
+			key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next field")),
+			m.keys.Close,
+		}) + "\n"
+	}
+
+	plan := m.keys.Add
+	plan.SetHelp(plan.Help().Key, "plan sale")
+
 	// The key that clears a sale takes that back on one that is cleared, and says so.
 	toggle := m.keys.Clear
 	if sale, ok := m.selected(); ok && sale.Cleared {
@@ -376,7 +416,7 @@ func (m *SalesModel) helpView() string {
 	}
 
 	return help.ShortHelpView([]key.Binding{nav.LineUp, nav.LineDown, m.keys.Quit}) + "\n" +
-		help.ShortHelpView([]key.Binding{m.keys.Delete, toggle, m.keys.ClearYear})
+		help.ShortHelpView([]key.Binding{plan, m.keys.Delete, toggle, m.keys.ClearYear})
 }
 
 // realizedSummary sums up sales as the money they brought in, the gain in it and the tax that is

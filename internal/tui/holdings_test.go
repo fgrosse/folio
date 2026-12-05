@@ -24,8 +24,8 @@ import (
 func TestHoldingsModel_Init(t *testing.T) {
 	store := new(MockStore)
 	store.returns(testPortfolio())
-	store.On("SaveQuote", portfolio.Quote{Symbol: "PANW", Price: dec("401.5"), Currency: "USD"}).Return(nil)
-	m := NewHoldingsModel(store, quotes{"PANW": "401.5"}, DefaultStyle())
+	store.On("SaveQuote", mock.Anything).Return(nil)
+	m := NewHoldingsModel(store, quotes{"PANW": "401.5", portfolio.EURRateSymbol: "0.9231"}, DefaultStyle())
 
 	batch, ok := runCmd(t, m.Init()).(tea.BatchMsg)
 	require.True(t, ok, "Init should batch its commands")
@@ -37,7 +37,7 @@ func TestHoldingsModel_Init(t *testing.T) {
 		assert.NoError(t, msg.err)
 		assert.NoError(t, msg.quotesErr)
 	}
-	store.AssertNumberOfCalls(t, "SaveQuote", 1)
+	store.AssertNumberOfCalls(t, "SaveQuote", 2)
 }
 
 // TestHoldingsModel_LoadsPortfolio covers what the Holdings view shows once the portfolio is loaded:
