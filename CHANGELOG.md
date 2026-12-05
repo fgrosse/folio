@@ -5,6 +5,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+_Nothing yet_
+
+## [v1.2.0] - 2026-12-05
+This release is about selling. The Sales view now keeps track of the tax still owed on the gains of
+past sales, and plans the next one: say what it should leave after tax and folio picks the shares.
+The Holdings view shows at a glance which lots are up and which are down, and folio can now update
+itself to the latest release.
+
 - The Sales view shows the tax on the gain of each sale at the `gains-tax-rate`, and the line above the table adds up the tax that is still owed
 - `space` in the Sales view marks the tax of a sale as cleared, or takes that back, and `C` clears every sale of the selected sale's year at once
 - The Sales table leaves out the price of a share and then the grant in a terminal too narrow for them
@@ -40,6 +48,7 @@ The rates are yours to set, with the new `folio config` or without leaving the T
 - `folio demo` to try folio with a made-up account
 - `folio version` to print the version of folio
 
-[Unreleased]: https://github.com/fgrosse/folio/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/fgrosse/folio/compare/v1.2.0...HEAD
+[v1.2.0]: https://github.com/fgrosse/folio/compare/v1.1.0...v1.2.0
 [v1.1.0]: https://github.com/fgrosse/folio/compare/v1.0.0...v1.1.0
 [v1.0.0]: https://github.com/fgrosse/folio/releases/tag/v1.0.0
