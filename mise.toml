@@ -15,7 +15,8 @@ ttyd = "latest"
 goreleaser = "latest"
 
 [tasks.install]
-description = "Build folio and install it into Go's bin directory"
+description = "Build folio and install it to ~/.local/opt/folio/bin/folio"
+env = { GOBIN = "{{env.HOME}}/.local/opt/folio/bin" }
 run = "go install ./..."
 
 [tasks."git:hooks"]

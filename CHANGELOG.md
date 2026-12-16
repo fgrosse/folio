@@ -5,7 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-_Nothing yet_
+- `mise run install` installs folio to `~/.local/opt/folio/bin/folio` instead of the bin directory of the Go that mise fetched, so it keeps working when that Go is upgraded
 
 ## [v1.2.0] - 2026-12-05
 This release is about selling. The Sales view now keeps track of the tax still owed on the gains of
