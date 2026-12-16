@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 - `mise run install` installs folio to `~/.local/opt/folio/bin/folio` instead of the bin directory of the Go that mise fetched, so it keeps working when that Go is upgraded
+- The TUI fills the width of the terminal, however wide, instead of stopping at 120 columns
 
 ## [v1.2.0] - 2026-12-05
 This release is about selling. The Sales view now keeps track of the tax still owed on the gains of
