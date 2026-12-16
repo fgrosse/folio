@@ -27,10 +27,6 @@ const (
 	// the Holdings table, whose number columns alone take most of it.
 	minTableWidth = 80
 
-	// maxTableWidth stops the table from spanning an ultra-wide display, where the eye has to
-	// travel the whole screen to get from the start of a row to its value.
-	maxTableWidth = 120
-
 	// dialogWidth is how many columns the text field of a dialog occupies. A grant spec is a long
 	// line, and this fits one with a name of some length.
 	dialogWidth = 56
@@ -68,10 +64,13 @@ func setRows(t *table.Model, rows []table.Row) {
 	}
 }
 
-// tableWidth is how wide the table should be inside a terminal of the given width, clamped so it
-// neither overflows a small window nor stretches across a very large one.
+// tableWidth is how wide the table should be inside a terminal of the given width. It fills the
+// window, however wide: a cap left an empty band beside the table whenever the terminal was tiled
+// to half of a wide screen, which looked like a rendering fault. The flexible column of each view
+// takes up what the others leave. Only at the narrow end is it clamped, so that a small window
+// wraps rather than squeezing that column away.
 func tableWidth(terminalWidth int) int {
-	return min(max(terminalWidth-borderWidth, minTableWidth), maxTableWidth)
+	return max(terminalWidth-borderWidth, minTableWidth)
 }
 
 // trimTrailingSpace strips the padding the compositor leaves behind. It draws onto a grid as wide
