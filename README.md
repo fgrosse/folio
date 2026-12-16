@@ -46,9 +46,9 @@ mise run install    # fetch Go and the tools used to develop folio, build folio 
 
 mise may ask you to trust the `mise.toml` of the checkout first (`mise trust`).
 
-Inside the checkout, `folio` is on your `PATH` from then on. To have it everywhere, make that Go
-your global one (`mise use -g go@1.27.0`), or copy the binary from `go env GOBIN` to a directory
-that is on your `PATH`.
+This puts the binary at `~/.local/opt/folio/bin/folio`, where it does not depend on the Go that
+mise fetched. Add `~/.local/opt/folio/bin` to your `PATH`, or link the binary into a directory that
+is on it, to run it as `folio`.
 
 Without mise, any Go from 1.27 on does the same:
 
@@ -246,7 +246,7 @@ ask for their prices.
 ## Development
 
 ```bash
-mise run install      # build and install folio, fetching Go, gopls, golangci-lint, vhs and goreleaser
+mise run install      # build folio and install it to ~/.local/opt/folio/bin, fetching Go, gopls, golangci-lint, vhs and goreleaser
 mise run test
 mise run lint
 mise run git:hooks    # run the tests and the linter before every push
