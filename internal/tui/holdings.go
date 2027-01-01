@@ -243,7 +243,6 @@ func (m *HoldingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case SaveSalesMsg:
 		m.form = nil
-		clear(m.marked)
 		return m, m.saveSalesCmd(msg.sales)
 	case FormCanceledMsg:
 		m.form = nil
@@ -267,6 +266,11 @@ func (m *HoldingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // A load that failed leaves the one on display where it is, and its error to the header. Either way
 // it sees to it that the quotes are fetched again in a while.
 func (m *HoldingsModel) handlePortfolioLoaded(msg PortfolioLoadedMsg) (tea.Model, tea.Cmd) {
+	if msg.sold {
+		clear(m.marked)
+		m.renderRows() // also if the load failed, which leaves the rows as they are
+	}
+
 	m.err = msg.err
 	if msg.err == nil {
 		// Quotes that could not be refreshed do not make the portfolio any less the latest there is.
@@ -617,7 +621,8 @@ func parsePrice(value string) (decimal.Decimal, error) {
 }
 
 // saveSalesCmd returns a command that saves sales together and loads the portfolio again, in which
-// the lots of the sales have that many shares fewer.
+// the lots of the sales have that many shares fewer. Sales that were not saved leave the lots marked,
+// for another try.
 func (m *HoldingsModel) saveSalesCmd(sales []portfolio.Sale) tea.Cmd {
 	store := m.store
 	return func() tea.Msg {
@@ -625,7 +630,8 @@ func (m *HoldingsModel) saveSalesCmd(sales []portfolio.Sale) tea.Cmd {
 			return PortfolioLoadedMsg{err: err}
 		}
 
-		return loadPortfolioCmd(store)()
+		p, err := loadPortfolio(store)
+		return PortfolioLoadedMsg{portfolio: p, err: err, sold: true}
 	}
 }
 

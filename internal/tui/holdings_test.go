@@ -682,9 +682,30 @@ func TestHoldingsModel_SellOrder(t *testing.T) {
 
 	store.On("SaveSales", []portfolio.Sale{sale, second}).Return(nil)
 	_, cmd = m.Update(msg)
-	assert.IsType(t, PortfolioLoadedMsg{}, runCmd(t, cmd))
+	m.Update(runCmd(t, cmd))
 	assert.Empty(t, m.markedLots())
+	assert.NotContains(t, m.table.Rows()[0][0], "\x1b[1", "the rows should no longer look marked")
 	store.AssertExpectations(t)
+}
+
+// TestHoldingsModel_SellOrderFails covers an order the store does not save, such as when another folio
+// sold some of its shares in the meantime: the header says why and the lots stay marked, so that
+// selling them again is about the same lots. Quotes that arrive leave the marks alone as well.
+func TestHoldingsModel_SellOrderFails(t *testing.T) {
+	m, store := newTestingHoldings(t)
+	m.Update(spaceKey)
+	m.Update(spaceKey)
+	store.On("SaveSales", mock.Anything).Return(errors.New("the lot has 1 shares left, not 2"))
+
+	_, cmd := m.Update(SaveSalesMsg{sales: []portfolio.Sale{{LotID: 1}, {LotID: 2}}})
+	m.Update(runCmd(t, cmd))
+
+	assert.Contains(t, ansi.Strip(m.View().Content), "the lot has 1 shares left, not 2")
+	assert.Len(t, m.markedLots(), 2)
+
+	m.Update(PortfolioLoadedMsg{portfolio: testPortfolio()})
+	m.Update(keyPressed("s"))
+	assert.Len(t, m.formLots, 2)
 }
 
 // TestHoldingsModel_SellManyLots covers an order of more lots than the window has lines for: the
