@@ -91,6 +91,10 @@ func (m *MockStore) DeleteSales(ids []int) error {
 	return m.Called(ids).Error(0)
 }
 
+func (m *MockStore) SetOrder(ids []int, number string) error {
+	return m.Called(ids, number).Error(0)
+}
+
 func (m *MockStore) ClearSales(ids []int, cleared bool) error {
 	return m.Called(ids, cleared).Error(0)
 }

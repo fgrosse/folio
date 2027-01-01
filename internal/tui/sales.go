@@ -73,6 +73,7 @@ type SalesModel struct {
 	confirm   *ConfirmDialog  // the dialog asking whether to delete or clear sales, nil unless it is open
 	confirms  string          // what a yes to that dialog does, in a word for the help
 	plan      *FormDialog     // the form that plans a sale, nil unless it is open
+	order     *FormDialog     // the form that sets the order of sales, nil unless it is open
 }
 
 // A salesTableRow is what one row of the Sales table stands for: an order, or one of its sales under
@@ -109,6 +110,13 @@ func saleIDs(sales []portfolio.Sale) []int {
 // ClearSalesMsg reports that the user confirmed marking the sales with the given IDs as cleared.
 type ClearSalesMsg struct {
 	ids []int
+}
+
+// SetOrderMsg reports that the form was confirmed with the number of the order that the sales with the
+// given IDs were sold in, which is empty if they are to be in none.
+type SetOrderMsg struct {
+	ids    []int
+	number string
 }
 
 // DeleteSalesMsg reports that the user confirmed deleting the sales with the given IDs.
@@ -202,7 +210,7 @@ func (m *SalesModel) Title() string {
 // CapturesKeys implements KeyCapturer: while the question is open the keyboard belongs to it, down
 // to the keys that would otherwise switch views.
 func (m *SalesModel) CapturesKeys() bool {
-	return m.confirm != nil || m.plan != nil
+	return m.confirm != nil || m.plan != nil || m.order != nil
 }
 
 // Init implements tea.Model by loading the portfolio.
@@ -243,8 +251,11 @@ func (m *SalesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ConfirmCanceledMsg:
 		m.confirm = nil
 		return m, nil
+	case SetOrderMsg:
+		m.order = nil
+		return m, m.setOrderCmd(msg.ids, msg.number)
 	case FormCanceledMsg:
-		m.plan = nil
+		m.plan, m.order = nil, nil
 		return m, nil
 	}
 
@@ -255,14 +266,16 @@ func (m *SalesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.updatePlan()
 		return m, cmd
 	}
+	if m.order != nil {
+		return m, m.order.Update(msg)
+	}
 
 	return m, nil
 }
 
-// handleKeyPress quits on the quit keys, asks whether to delete the selected sale on the delete key,
-// clears it or takes that back on the clear key, asks whether to clear the sales of its year on
-// the key for that, and hands every other key to the table, which moves the selection. While the question is open,
-// every key is its own.
+// handleKeyPress does what each key of the view stands for to the selected sale or order, and hands
+// every other key to the table, which moves the selection. While a question or a form is open, every
+// key is its own.
 func (m *SalesModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.confirm != nil {
 		return m, m.confirm.HandleKeyPress(msg)
@@ -272,6 +285,9 @@ func (m *SalesModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		cmd := m.plan.HandleKeyPress(msg)
 		m.updatePlan()
 		return m, cmd
+	}
+	if m.order != nil {
+		return m, m.order.HandleKeyPress(msg)
 	}
 
 	switch {
@@ -285,6 +301,8 @@ func (m *SalesModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.toggleCleared()
 	case key.Matches(msg, m.keys.ClearYear):
 		return m.askToClearYear()
+	case key.Matches(msg, m.keys.Order):
+		return m.openOrder()
 	case key.Matches(msg, m.keys.Details):
 		m.toggleExpanded()
 		return m, nil
@@ -400,6 +418,76 @@ func (m *SalesModel) toggleCleared() (tea.Model, tea.Cmd) {
 	return m, m.clearSalesCmd(saleIDs(row.sales()), !row.cleared())
 }
 
+// orderFormWidth is how many columns the field for the number of an order takes.
+const orderFormWidth = 24
+
+// openOrder opens the form that sets which order the selected sale was sold in, or renames the
+// selected order. Sales that were recorded one by one become an order by being given the same
+// number, so a sale without one is offered that of an order of its stock on its day, if there is
+// any. Before anything was sold, there is nothing to set.
+func (m *SalesModel) openOrder() (tea.Model, tea.Cmd) {
+	row, ok := m.selectedRow()
+	if !ok {
+		return m, nil
+	}
+
+	selected := portfolio.Order{Number: row.order.Number, Sales: row.sales()}
+	first := selected.Sales[0]
+	number := selected.Number
+	for _, sale := range m.portfolio.Sales {
+		if number == "" && sale.Symbol == first.Symbol && sale.Date.Equal(first.Date) {
+			number = sale.Order
+		}
+	}
+
+	ids := saleIDs(selected.Sales)
+	submit := func(values []string) (tea.Msg, error) {
+		if err := validateOrder(m.portfolio.Sales, values[0], selected.Sales); err != nil {
+			return nil, err
+		}
+
+		return SetOrderMsg{ids: ids, number: values[0]}, nil
+	}
+
+	title := fmt.Sprintf("Order of %s %s sold on %s", selected.Shares(), first.Symbol, first.Date.Format(time.DateOnly))
+	fields := []FormField{{Label: "Number", Value: number}}
+	m.order = NewFormDialog(title, fields, submit, orderFormWidth, m.style)
+
+	return m, m.order.Init()
+}
+
+// validateOrder says what keeps sales from joining those of existing that have the number of their
+// order, as the store does, for a form to say it while it is still open. Without a number they join
+// none.
+func validateOrder(existing []portfolio.Sale, number string, sales []portfolio.Sale) error {
+	if number == "" {
+		return nil
+	}
+
+	order := portfolio.Order{Number: number}
+	for _, sale := range existing {
+		if sale.Order == number {
+			order.Sales = append(order.Sales, sale)
+		}
+	}
+	order.Sales = append(order.Sales, sales...)
+
+	return order.Validate()
+}
+
+// setOrderCmd returns a command that sets the order of the sales with the given IDs and loads the
+// portfolio again, in which they are one.
+func (m *SalesModel) setOrderCmd(ids []int, number string) tea.Cmd {
+	store := m.store
+	return func() tea.Msg {
+		if err := store.SetOrder(ids, number); err != nil {
+			return PortfolioLoadedMsg{err: err}
+		}
+
+		return loadPortfolioCmd(store)()
+	}
+}
+
 // clearSalesCmd returns a command that marks the sales with the given IDs as cleared, or as not
 // cleared, and loads the portfolio again, in which their tax is no longer owed, or is again.
 func (m *SalesModel) clearSalesCmd(ids []int, cleared bool) tea.Cmd {
@@ -470,6 +558,8 @@ func (m *SalesModel) View() tea.View {
 		dialog = m.confirm.Layer()
 	case m.plan != nil:
 		dialog = m.plan.Layer()
+	case m.order != nil:
+		dialog = m.order.Layer()
 	}
 	if dialog != nil {
 		// The dialog floats centered in front of the table, as those of the other views do.
@@ -542,6 +632,13 @@ func (m *SalesModel) helpView() string {
 		}) + "\n"
 	}
 
+	if m.order != nil {
+		return help.ShortHelpView([]key.Binding{
+			key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "save")),
+			key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
+		}) + "\n"
+	}
+
 	plan := m.keys.Add
 	plan.SetHelp(plan.Help().Key, "plan sale")
 
@@ -563,7 +660,7 @@ func (m *SalesModel) helpView() string {
 	}
 
 	return help.ShortHelpView(append(first, m.keys.Quit)) + "\n" +
-		help.ShortHelpView([]key.Binding{plan, m.keys.Delete, toggle, m.keys.ClearYear})
+		help.ShortHelpView([]key.Binding{plan, m.keys.Order, m.keys.Delete, toggle, m.keys.ClearYear})
 }
 
 // realizedSummary sums up sales as the money they brought in, the gain in it and the tax that is

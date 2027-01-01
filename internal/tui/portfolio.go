@@ -29,6 +29,7 @@ type Store interface {
 	Sales() ([]portfolio.Sale, error)
 	SaveSale(sale portfolio.Sale) error
 	DeleteSales(ids []int) error
+	SetOrder(ids []int, number string) error
 	ClearSales(ids []int, cleared bool) error
 }
 

@@ -16,6 +16,7 @@ type keyMap struct {
 	Details   key.Binding
 	Clear     key.Binding // space rather than c, which opens the configuration in every view
 	ClearYear key.Binding
+	Order     key.Binding
 	Close     key.Binding
 	Quit      key.Binding
 }
@@ -30,6 +31,7 @@ func defaultKeyMap() keyMap {
 		Details:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "details")),
 		Clear:     key.NewBinding(key.WithKeys("space"), key.WithHelp("space", "clear tax")),
 		ClearYear: key.NewBinding(key.WithKeys("C"), key.WithHelp("C", "clear year")),
+		Order:     key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "set order")),
 		Close:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close")),
 		Quit:      key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 	}

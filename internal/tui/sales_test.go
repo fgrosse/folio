@@ -251,6 +251,65 @@ func TestSalesModel_KeysActOnTheOrder(t *testing.T) {
 	store.AssertExpectations(t)
 }
 
+// TestSalesModel_SetOrder covers grouping sales that were recorded one by one: o asks for the number
+// of the order of the selected sale, and confirming it has the store set it. A sale next to an order
+// of its stock and day gets the number of that one offered, so that one more enter adds it. On an
+// order the number is that of all its sales, and an empty one takes them apart.
+func TestSalesModel_SetOrder(t *testing.T) {
+	p := orderPortfolio(true)
+	p.Sales[3].Order = ""
+	store := new(MockStore)
+	store.returns(p)
+	m := NewSalesModel(store, DefaultStyle())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m.Update(runCmd(t, m.Init()))
+	assert.Contains(t, ansi.Strip(m.View().Content), "o set order")
+
+	m.Update(keyPressed("o"))
+	require.True(t, m.CapturesKeys(), "the form should take the keyboard")
+	assert.Equal(t, []string{""}, m.order.Values(), "there is no order on the day of the first sale")
+	assert.Contains(t, ansi.Strip(m.View().Content), "Order of 2 PANW sold on 2026-03-02")
+	assert.Contains(t, ansi.Strip(m.View().Content), "enter save • esc cancel")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m.Update(runCmd(t, cmd))
+	require.False(t, m.CapturesKeys(), "esc should close the form")
+
+	m.table.SetCursor(3)
+	m.Update(keyPressed("o"))
+	assert.Equal(t, []string{"100200300"}, m.order.Values())
+	_, cmd = m.Update(enterKey)
+	msg := runCmd(t, cmd)
+	require.Equal(t, SetOrderMsg{ids: []int{4}, number: "100200300"}, msg)
+
+	store.On("SetOrder", []int{4}, "100200300").Return(nil)
+	_, cmd = m.Update(msg)
+	assert.False(t, m.CapturesKeys(), "the form should be closed")
+	assert.IsType(t, PortfolioLoadedMsg{}, runCmd(t, cmd))
+	store.AssertExpectations(t)
+
+	grouped, _ := newTestingOrders(t)
+	grouped.Update(keyPressed("o"))
+	grouped.order.fields[0].input.SetValue("")
+	_, cmd = grouped.Update(enterKey)
+	assert.Equal(t, SetOrderMsg{ids: []int{3, 4}}, runCmd(t, cmd))
+}
+
+// TestSalesModel_SetOrderRefuses covers a number that is that of another order, of another day: the
+// form stays open and says so, rather than leave it to the store once it is closed.
+func TestSalesModel_SetOrderRefuses(t *testing.T) {
+	m, _ := newTestingOrders(t)
+	m.table.SetCursor(0)
+	m.Update(keyPressed("o"))
+	for _, key := range keysPressed("100200300") {
+		m.Update(key)
+	}
+
+	_, cmd := m.Update(enterKey)
+
+	assert.Nil(t, cmd)
+	assert.Contains(t, ansi.Strip(m.View().Content), "order 100200300 is of 2026-11-20, not 2026-03-02")
+}
+
 // TestOrderRow covers how an order reads as a row: what its sales come to together, at the average
 // price, under its number. What is not known of one of its lots is not known of the order, and its
 // tax is checked off once that of all its sales is.

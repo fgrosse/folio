@@ -156,7 +156,7 @@ func TestSalesModel_PlanSale(t *testing.T) {
 // the form is among those of the view, and while it is open the help is the keys of the form.
 func TestSalesModel_PlanSaleHelp(t *testing.T) {
 	m, _ := newTestingSales(t)
-	assert.Contains(t, ansi.Strip(m.View().Content), "a plan sale • d delete")
+	assert.Contains(t, ansi.Strip(m.View().Content), "a plan sale • o set order")
 
 	m.Update(keyPressed("a"))
 	view := ansi.Strip(m.View().Content)
