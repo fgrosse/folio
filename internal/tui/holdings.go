@@ -49,6 +49,9 @@ const (
 	// always there: what it has in the narrowest window, with none of them.
 	grantColumnMinWidth = minTableWidth - holdingsColumnsWidth - cellPadding
 
+	// symbolColumn is where the stock of a lot stands, for marking it.
+	symbolColumn = 1
+
 	// gainColumn is where the gain stands among all the columns, for leaving it out.
 	gainColumn = 6
 
@@ -62,6 +65,10 @@ const (
 
 	// noValue stands where a cost, price or value would be if it was known.
 	noValue = "-"
+
+	// markedLot stands in front of the stock of a lot that is marked to be sold with others. There
+	// it takes no width of its own from a table that has none to spare, and is not cut off.
+	markedLot = "●"
 )
 
 // A HoldingsModel is the Holdings view: every lot of the account, with what it is worth at the
@@ -77,6 +84,7 @@ type HoldingsModel struct {
 	now       func() time.Time // the clock that says what today is
 	portfolio Portfolio        // the account as it was last loaded
 	lots      []portfolio.Lot  // the lots on display, as the table shows them: those with shares left
+	marked    map[int]bool     // the IDs of the lots to sell in one order
 	err       error            // why the last load failed or had no fresh quotes, nil unless it did
 
 	refreshInterval time.Duration  // how long the quotes are left alone before they are fetched again
@@ -116,6 +124,7 @@ func NewHoldingsModel(store Store, quoter portfolio.Quoter, style Style) *Holdin
 		style:  style,
 		keys:   defaultKeyMap(),
 		now:    time.Now,
+		marked: make(map[int]bool),
 		// Often enough to follow a trading day, and seldom enough for a source of quotes that is
 		// not an official API to put up with.
 		refreshInterval: 5 * time.Minute,
@@ -281,7 +290,7 @@ func (m *HoldingsModel) scheduleRefreshCmd() tea.Cmd {
 
 // handleKeyPress quits on the quit keys, opens the dialog for a new lot on the add key and for the
 // selected one on the edit key, the form for a sale of its shares on the sell key, asks whether to
-// delete the selected lot on the delete key, and hands every other key to the table, which moves
+// delete the selected lot on the delete key, marks it to be sold with others on the mark key, and hands every other key to the table, which moves
 // the selection. While a dialog is open, every key is the dialog's.
 func (m *HoldingsModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.input != nil {
@@ -311,7 +320,15 @@ func (m *HoldingsModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 		i := m.table.Cursor()
 		m.details = !m.details && i >= 0 && i < len(m.lots)
 		return m, nil
+	case key.Matches(msg, m.keys.Mark):
+		m.markSelected()
+		return m, nil
 	case key.Matches(msg, m.keys.Close):
+		// The details are in front of the table, so they are what the first esc closes.
+		if !m.details {
+			clear(m.marked)
+			m.renderRows()
+		}
 		m.details = false
 		return m, nil
 	}
@@ -324,6 +341,43 @@ func (m *HoldingsModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 	}
 
 	return m, cmd
+}
+
+// markSelected marks the selected lot as one to sell together with the others that are marked, or
+// takes that back, and selects the next lot, so that several in a row are marked by pressing the key
+// as often. An order sells one stock, so a lot of another than those marked is refused.
+func (m *HoldingsModel) markSelected() {
+	i := m.table.Cursor()
+	if i < 0 || i >= len(m.lots) {
+		return
+	}
+
+	lot := m.lots[i]
+	if marked := m.markedLots(); len(marked) > 0 && marked[0].Symbol != lot.Symbol {
+		m.err = fmt.Errorf("an order sells one stock, and the marked lots are %s", marked[0].Symbol)
+		return
+	}
+
+	if m.marked[lot.ID] {
+		delete(m.marked, lot.ID)
+	} else {
+		m.marked[lot.ID] = true
+	}
+
+	m.table.MoveDown(1)
+	m.renderRows()
+}
+
+// markedLots returns the lots on display that are marked, in the order of the table.
+func (m *HoldingsModel) markedLots() []portfolio.Lot {
+	var lots []portfolio.Lot
+	for _, lot := range m.lots {
+		if m.marked[lot.ID] {
+			lots = append(lots, lot)
+		}
+	}
+
+	return lots
 }
 
 // editSelected opens the dialog on the selected lot, with the spec of that lot in its field. What
@@ -516,6 +570,9 @@ func (m *HoldingsModel) renderRows() {
 	for i, lot := range m.lots {
 		quote := m.portfolio.Quotes[lot.Symbol]
 		row := lotRow(lot, quote)
+		if m.marked[lot.ID] {
+			row[symbolColumn] = markedLot + " " + row[symbolColumn]
+		}
 		if m.portfolio.ColorGains && i != selected {
 			row[gainColumn] = colorGain(row[gainColumn], lot, quote, m.style)
 		}
@@ -585,10 +642,16 @@ func (m *HoldingsModel) dialogLayer() *lipgloss.Layer {
 }
 
 // headerView renders the two lines above the table: the positions the lots add up to on the left,
-// with the prices they are valued at underneath, and the account values on the right. If the last
+// or only the marked ones while there are any, with the prices they are valued at underneath, and the
+// account values on the right. If the last
 // load failed, why it did stands where the prices otherwise are.
 func (m *HoldingsModel) headerView() string {
-	return portfolioHeader(positions(m.portfolio.Lots), m.portfolio, m.err, m.width-cellPadding, m.style)
+	summary := positions(m.portfolio.Lots)
+	if marked := m.markedLots(); len(marked) > 0 {
+		summary = count(len(marked), "lot") + " marked · " + positions(marked)
+	}
+
+	return portfolioHeader(summary, m.portfolio, m.err, m.width-cellPadding, m.style)
 }
 
 // helpView renders the keys worth knowing in two lines, as every view does: getting around on the
@@ -631,7 +694,7 @@ func (m *HoldingsModel) helpView() string {
 	}
 
 	return help.ShortHelpView([]key.Binding{nav.LineUp, nav.LineDown, m.keys.Quit}) + "\n" +
-		help.ShortHelpView([]key.Binding{m.keys.Add, m.keys.Edit, m.keys.Sell, m.keys.Delete, details})
+		help.ShortHelpView([]key.Binding{m.keys.Add, m.keys.Edit, m.keys.Mark, m.keys.Sell, m.keys.Delete, details})
 }
 
 // positions sums up lots as how many shares of each stock are left of them, the stocks in alphabetical

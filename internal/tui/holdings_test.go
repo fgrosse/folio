@@ -553,6 +553,62 @@ func TestHoldingsModel_SaleFormRefuses(t *testing.T) {
 	assert.Equal(t, day("2026-10-02"), sale.Date)
 }
 
+// spaceKey marks a lot in the Holdings view.
+var spaceKey = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+
+// TestHoldingsModel_MarkLots covers picking the lots of an order: space marks the selected lot and
+// moves on to the next, the line above the table says how many are marked and what they have left,
+// and space on a marked lot, or esc for all of them, takes the mark away. Nothing is marked in an
+// account without lots.
+func TestHoldingsModel_MarkLots(t *testing.T) {
+	m, _ := newTestingHoldings(t)
+	symbols := func() []string {
+		var symbols []string
+		for _, row := range m.table.Rows() {
+			symbols = append(symbols, row[1])
+		}
+		return symbols
+	}
+	assert.Contains(t, ansi.Strip(m.View().Content), "space mark")
+
+	m.Update(spaceKey)
+	assert.Equal(t, []string{"● PANW", "PANW"}, symbols())
+	assert.Equal(t, 1, m.table.Cursor())
+	assert.Contains(t, ansi.Strip(m.View().Content), "1 lot marked · 6 PANW")
+
+	m.Update(spaceKey)
+	assert.Equal(t, []string{"● PANW", "● PANW"}, symbols())
+	assert.Equal(t, 1, m.table.Cursor(), "there is no next lot to move on to")
+	assert.Contains(t, ansi.Strip(m.View().Content), "2 lots marked · 8.5 PANW")
+
+	m.Update(spaceKey)
+	assert.Equal(t, []string{"● PANW", "PANW"}, symbols())
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	assert.Equal(t, []string{"PANW", "PANW"}, symbols())
+	assert.NotContains(t, ansi.Strip(m.View().Content), "marked")
+
+	empty := NewHoldingsModel(new(MockStore), quotes{}, DefaultStyle())
+	empty.Update(spaceKey)
+	assert.Empty(t, empty.markedLots())
+}
+
+// TestHoldingsModel_MarkOneStock covers a lot of another stock than those that are marked, which one
+// order cannot sell: it is not marked, and the header says why.
+func TestHoldingsModel_MarkOneStock(t *testing.T) {
+	m, _ := newTestingHoldings(t)
+	p := testPortfolio()
+	p.Lots = append(p.Lots, portfolio.Lot{ID: 3, Symbol: "AAPL", Shares: dec("5"), Acquired: day("2026-03-01")})
+	m.Update(PortfolioLoadedMsg{portfolio: p})
+
+	m.Update(spaceKey)
+	m.table.SetCursor(2)
+	m.Update(spaceKey)
+
+	assert.Len(t, m.markedLots(), 1)
+	assert.Contains(t, ansi.Strip(m.View().Content), "an order sells one stock, and the marked lots are PANW")
+}
+
 // TestHoldingsModel_CancelSale covers leaving the sale form with esc: it closes, the keys are the
 // view's again, and nothing is saved. In an account without lots there is nothing to sell, and s
 // opens no form.
@@ -809,11 +865,11 @@ func TestHoldingsModel_ClosesDetails(t *testing.T) {
 // were.
 func TestHoldingsModel_DetailsHelp(t *testing.T) {
 	m, _ := newTestingHoldings(t)
-	assert.Contains(t, ansi.Strip(m.View().Content), "a add • e edit • s sell • d delete • enter details\n")
+	assert.Contains(t, ansi.Strip(m.View().Content), "a add • e edit • space mark • s sell • d delete • enter details\n")
 
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 
-	assert.Contains(t, ansi.Strip(m.View().Content), "a add • e edit • s sell • d delete • esc close\n")
+	assert.Contains(t, ansi.Strip(m.View().Content), "a add • e edit • space mark • s sell • d delete • esc close\n")
 }
 
 // TestLotDetails covers what the flyout says about a lot, which is what its row has no room for:
