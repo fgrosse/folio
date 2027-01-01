@@ -74,6 +74,12 @@ func TestOrder_GainAndTax(t *testing.T) {
 	assert.False(t, known)
 }
 
+// TestOrder_Lots covers how many lots an order sold from, which is fewer than its sales if it was
+// filled in parts that took shares of the same lot.
+func TestOrder_Lots(t *testing.T) {
+	assert.Equal(t, 2, Order{Sales: []Sale{{LotID: 1}, {LotID: 2}, {LotID: 1}}}.Lots())
+}
+
 // TestOrder_Cleared covers when the tax on an order is settled: once that on every sale of it is.
 func TestOrder_Cleared(t *testing.T) {
 	assert.True(t, Order{Sales: []Sale{{Cleared: true}, {Cleared: true}}}.Cleared())

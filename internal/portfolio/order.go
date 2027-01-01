@@ -111,6 +111,17 @@ func (o Order) sum(amount func(Sale) (decimal.Decimal, bool)) (total decimal.Dec
 	return total, true
 }
 
+// Lots is how many lots the order sold from. An order that was filled in parts can have several sales
+// of the same one.
+func (o Order) Lots() int {
+	lots := make(map[int]bool)
+	for _, sale := range o.Sales {
+		lots[sale.LotID] = true
+	}
+
+	return len(lots)
+}
+
 // Cleared is whether the tax on every sale of the order is settled with the tax office.
 func (o Order) Cleared() bool {
 	for _, sale := range o.Sales {

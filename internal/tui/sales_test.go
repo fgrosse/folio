@@ -251,6 +251,14 @@ func TestSalesModel_KeysActOnTheOrder(t *testing.T) {
 	store.AssertExpectations(t)
 }
 
+// TestSaleNote_OneLot covers an order that was filled in two parts from one lot, which are two sales
+// and still one lot.
+func TestSaleNote_OneLot(t *testing.T) {
+	order := portfolio.Order{Number: "7", Sales: []portfolio.Sale{{ID: 1, LotID: 1}, {ID: 2, LotID: 1}}}
+
+	assert.Equal(t, "Order 7 · 1 lot", saleNote(salesTableRow{order: order, sale: -1}))
+}
+
 // TestSalesModel_SetOrder covers grouping sales that were recorded one by one: o asks for the number
 // of the order of the selected sale, and confirming it has the store set it. A sale next to an order
 // of its stock and day gets the number of that one offered, so that one more enter adds it. On an

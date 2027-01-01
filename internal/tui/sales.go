@@ -595,7 +595,7 @@ func saleNote(row salesTableRow) string {
 		parts = append(parts, "Order "+row.order.Number)
 	}
 	if row.sale < 0 {
-		parts = append(parts, count(len(row.order.Sales), "lot"))
+		parts = append(parts, count(row.order.Lots(), "lot"))
 	}
 
 	var notes []string
