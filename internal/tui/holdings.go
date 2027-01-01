@@ -49,9 +49,6 @@ const (
 	// always there: what it has in the narrowest window, with none of them.
 	grantColumnMinWidth = minTableWidth - holdingsColumnsWidth - cellPadding
 
-	// symbolColumn is where the stock of a lot stands, for marking it.
-	symbolColumn = 1
-
 	// gainColumn is where the gain stands among all the columns, for leaving it out.
 	gainColumn = 6
 
@@ -69,10 +66,6 @@ const (
 
 	// noValue stands where a cost, price or value would be if it was known.
 	noValue = "-"
-
-	// markedLot stands in front of the stock of a lot that is marked to be sold with others. There
-	// it takes no width of its own from a table that has none to spare, and is not cut off.
-	markedLot = "●"
 )
 
 // A HoldingsModel is the Holdings view: every lot of the account, with what it is worth at the
@@ -700,7 +693,9 @@ func (m *HoldingsModel) updateRows() {
 
 // renderRows gives the table a row for every lot on display, with the gains in color if the account
 // wants them, except on the selected row: the selection has a background of its own, which green or
-// red is hard to read on, so the gain there is in the selection's color like the rest of the row.
+// red is hard to read on, so the gain there is in the selection's color like the rest of the row. The
+// row of a marked lot is bold and in a color of its own, and for the same reason only bold if it is
+// selected.
 func (m *HoldingsModel) renderRows() {
 	// The row that is selected once the table has the rows, which is where setRows leaves it.
 	selected := max(min(m.table.Cursor(), len(m.lots)-1), 0)
@@ -709,11 +704,18 @@ func (m *HoldingsModel) renderRows() {
 	for i, lot := range m.lots {
 		quote := m.portfolio.Quotes[lot.Symbol]
 		row := lotRow(lot, quote)
-		if m.marked[lot.ID] {
-			row[symbolColumn] = markedLot + " " + row[symbolColumn]
-		}
-		if m.portfolio.ColorGains && i != selected {
+		colored := m.portfolio.ColorGains && i != selected
+		if colored {
 			row[gainColumn] = colorGain(row[gainColumn], lot, quote, m.style)
+		}
+		if m.marked[lot.ID] {
+			for j, cell := range row {
+				style := m.style.Marked
+				if i == selected || j == gainColumn && colored {
+					style = lipgloss.NewStyle()
+				}
+				row[j] = markCell(cell, style)
+			}
 		}
 		rows[i] = shown(m, row)
 	}
@@ -1017,6 +1019,18 @@ func colorGain(cell string, lot portfolio.Lot, quote portfolio.Quote, style Styl
 
 	return ansi.Style{}.ForegroundColor(color.GetForeground()).String() + cell +
 		ansi.Style{}.ForegroundColor(nil).String()
+}
+
+// markCell renders a cell of a lot that is marked to be sold with others: in bold, and in the
+// foreground of style if it has one. As in colorGain it takes back only what it set, so that the
+// selection's background carries on behind the whole row.
+func markCell(cell string, style lipgloss.Style) string {
+	begin, end := ansi.Style{}.Bold(), ansi.Style{}.Normal()
+	if color := style.GetForeground(); color != (lipgloss.NoColor{}) {
+		begin, end = begin.ForegroundColor(color), end.ForegroundColor(nil)
+	}
+
+	return begin.String() + cell + end.String()
 }
 
 // formatGrowth renders a growth in percent to one decimal and with its sign, such as "+123.4%" or

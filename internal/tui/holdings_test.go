@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -565,35 +566,45 @@ var spaceKey = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 // account without lots.
 func TestHoldingsModel_MarkLots(t *testing.T) {
 	m, _ := newTestingHoldings(t)
-	symbols := func() []string {
-		var symbols []string
+	marked := func() []bool {
+		var marked []bool
 		for _, row := range m.table.Rows() {
-			symbols = append(symbols, row[1])
+			marked = append(marked, strings.Contains(row[0], "\x1b[1"))
 		}
-		return symbols
+		return marked
 	}
 	assert.Contains(t, ansi.Strip(m.View().Content), "space mark")
 
 	m.Update(spaceKey)
-	assert.Equal(t, []string{"● PANW", "PANW"}, symbols())
+	assert.Equal(t, []bool{true, false}, marked())
 	assert.Equal(t, 1, m.table.Cursor())
 	assert.Contains(t, ansi.Strip(m.View().Content), "1 lot marked · 6 PANW")
 
 	m.Update(spaceKey)
-	assert.Equal(t, []string{"● PANW", "● PANW"}, symbols())
+	assert.Equal(t, []bool{true, true}, marked())
 	assert.Equal(t, 1, m.table.Cursor(), "there is no next lot to move on to")
 	assert.Contains(t, ansi.Strip(m.View().Content), "2 lots marked · 8.5 PANW")
 
 	m.Update(spaceKey)
-	assert.Equal(t, []string{"● PANW", "PANW"}, symbols())
+	assert.Equal(t, []bool{true, false}, marked())
 
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
-	assert.Equal(t, []string{"PANW", "PANW"}, symbols())
+	assert.Equal(t, []bool{false, false}, marked())
 	assert.NotContains(t, ansi.Strip(m.View().Content), "marked")
 
 	empty := NewHoldingsModel(new(MockStore), quotes{}, DefaultStyle())
 	empty.Update(spaceKey)
 	assert.Empty(t, empty.markedLots())
+}
+
+// TestMarkCell covers how a cell of a marked lot looks: bold and in the color of the style, and only
+// bold where it has a color already, as a gain does, or is on the selected row. It ends just what it
+// began, and not the background the selection puts behind the whole row.
+func TestMarkCell(t *testing.T) {
+	style := DefaultStyle()
+
+	assert.Equal(t, "\x1b[1;38;5;99mPANW\x1b[22;39m", markCell("PANW", style.Marked))
+	assert.Equal(t, "\x1b[1mPANW\x1b[22m", markCell("PANW", lipgloss.NewStyle()))
 }
 
 // TestHoldingsModel_MarkOneStock covers a lot of another stock than those that are marked, which one
