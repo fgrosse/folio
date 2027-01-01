@@ -20,10 +20,18 @@ const (
 	// front of it.
 	taxColumnWidth = 12
 
+	// saleDayColumnWidth fits a day with the mark of an order behind it, or that of one of its lots in
+	// front of it.
+	saleDayColumnWidth = dayColumnWidth + 2
+
+	// saleAmountColumnWidth fits proceeds up to $9,999,999.99, and a gain with its sign up to
+	// +$999,999.99. It is a column narrower than that of a value, which is the room for the marks.
+	saleAmountColumnWidth = valueColumnWidth - 1
+
 	// salesColumnsWidth is what the columns of the Sales table that are always there occupy, with
 	// their padding. They are all of the narrowest window: the grant and the price of a share are
 	// only in a window with room for them, which is what SalesModel.layout decides.
-	salesColumnsWidth = dayColumnWidth + symbolColumnWidth + sharesColumnWidth + 2*valueColumnWidth + taxColumnWidth +
+	salesColumnsWidth = saleDayColumnWidth + symbolColumnWidth + sharesColumnWidth + 2*saleAmountColumnWidth + taxColumnWidth +
 		6*cellPadding
 
 	// saleGrantMinWidth is the least room the column of the grant is worth having with.
@@ -36,24 +44,51 @@ const (
 
 	// clearedMark stands in front of the tax on a sale that is cleared.
 	clearedMark = "✓"
+
+	// collapsedMark and expandedMark stand behind the day of an order of several lots, and say
+	// whether the lots have rows of their own under it. lotMark and lastLotMark stand in front of
+	// those, where the day is the one the lot was acquired on.
+	collapsedMark = "▸"
+	expandedMark  = "▾"
+	lotMark       = "├"
+	lastLotMark   = "└"
 )
 
 // A SalesModel is the Sales view: every sale, with what it brought in and gained. Together they are
-// the part of the account that has been turned into money.
+// the part of the account that has been turned into money. Sales of several lots in one order are one
+// row, as they are at the broker, which expands into a row for each of the lots.
 type SalesModel struct {
 	store     Store
 	style     Style
 	keys      keyMap
 	table     table.Model
-	width     int            // width of the table, which the header line is spread across
-	height    int            // height of the view, which an open dialog has to fit into
-	showGrant bool           // the window has room for the column of the grant
-	showPrice bool           // the window has room for the column of the price as well
-	portfolio Portfolio      // the account as it was last loaded
-	err       error          // why the last load failed or had no fresh quotes, nil unless it did
-	confirm   *ConfirmDialog // the dialog asking whether to delete or clear sales, nil unless it is open
-	confirms  string         // what a yes to that dialog does, in a word for the help
-	plan      *FormDialog    // the form that plans a sale, nil unless it is open
+	width     int             // width of the table, which the header line is spread across
+	height    int             // height of the view, which an open dialog has to fit into
+	showGrant bool            // the window has room for the column of the grant
+	showPrice bool            // the window has room for the column of the price as well
+	portfolio Portfolio       // the account as it was last loaded
+	rows      []salesTableRow // what each row of the table stands for
+	expanded  map[string]bool // the numbers of the orders whose lots have rows of their own
+	err       error           // why the last load failed or had no fresh quotes, nil unless it did
+	confirm   *ConfirmDialog  // the dialog asking whether to delete or clear sales, nil unless it is open
+	confirms  string          // what a yes to that dialog does, in a word for the help
+	plan      *FormDialog     // the form that plans a sale, nil unless it is open
+}
+
+// A salesTableRow is what one row of the Sales table stands for: an order, or one of its sales under
+// it once it is expanded. An order of a single sale is that sale.
+type salesTableRow struct {
+	order portfolio.Order
+	sale  int // the index of the sale in the order, or -1 for the whole order
+}
+
+// sales are the sales the row stands for, which are what the keys of the view act on.
+func (r salesTableRow) sales() []portfolio.Sale {
+	if r.sale < 0 {
+		return r.order.Sales
+	}
+
+	return r.order.Sales[r.sale : r.sale+1]
 }
 
 // ClearSalesMsg reports that the user confirmed marking the sales with the given IDs as cleared.
@@ -72,6 +107,8 @@ func NewSalesModel(store Store, style Style) *SalesModel {
 		store: store,
 		style: style,
 		keys:  defaultKeyMap(),
+
+		expanded: make(map[string]bool),
 		// A real width arrives with the first WindowSizeMsg, as it does for the other views.
 		width: minTableWidth,
 	}
@@ -131,14 +168,14 @@ func (m *SalesModel) columns() []table.Column {
 	}
 
 	return shownSale(m, []table.Column{
-		{Title: "Sold on", Width: dayColumnWidth},
+		{Title: "Sold on", Width: saleDayColumnWidth},
 		{Title: "Symbol", Width: symbolWidth},
 		{Title: "From", Width: grantWidth},
 		{Title: fmt.Sprintf("%*s", sharesColumnWidth, "Shares"), Width: sharesColumnWidth},
 		{Title: fmt.Sprintf("%*s", priceColumnWidth, "Price"), Width: priceColumnWidth},
-		{Title: fmt.Sprintf("%*s", valueColumnWidth, "Proceeds"), Width: valueColumnWidth},
+		{Title: fmt.Sprintf("%*s", saleAmountColumnWidth, "Proceeds"), Width: saleAmountColumnWidth},
 		{Title: fmt.Sprintf("%*s", taxColumnWidth, "Tax"), Width: taxColumnWidth},
-		{Title: fmt.Sprintf("%*s", valueColumnWidth, "Gain"), Width: valueColumnWidth},
+		{Title: fmt.Sprintf("%*s", saleAmountColumnWidth, "Gain"), Width: saleAmountColumnWidth},
 	})
 }
 
@@ -233,6 +270,9 @@ func (m *SalesModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.toggleCleared()
 	case key.Matches(msg, m.keys.ClearYear):
 		return m.askToClearYear()
+	case key.Matches(msg, m.keys.Details):
+		m.toggleExpanded()
+		return m, nil
 	}
 
 	var cmd tea.Cmd
@@ -240,14 +280,40 @@ func (m *SalesModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// selected returns the sale the selection is on, if there is one.
-func (m *SalesModel) selected() (portfolio.Sale, bool) {
+// selectedRow returns what the row the selection is on stands for, if there is one.
+func (m *SalesModel) selectedRow() (salesTableRow, bool) {
 	i := m.table.Cursor()
-	if i < 0 || i >= len(m.portfolio.Sales) {
+	if i < 0 || i >= len(m.rows) {
+		return salesTableRow{}, false
+	}
+
+	return m.rows[i], true
+}
+
+// selected returns the sale the selection is on, or the first of the order it is on, if there is one.
+func (m *SalesModel) selected() (portfolio.Sale, bool) {
+	row, ok := m.selectedRow()
+	if !ok {
 		return portfolio.Sale{}, false
 	}
 
-	return m.portfolio.Sales[i], true
+	return row.sales()[0], true
+}
+
+// toggleExpanded gives each lot of the selected order a row under it, or takes those rows away again.
+// It does the latter from any of them too, and leaves the order selected. An order of one lot has
+// nothing to expand into.
+func (m *SalesModel) toggleExpanded() {
+	row, ok := m.selectedRow()
+	if !ok || len(row.order.Sales) < 2 {
+		return
+	}
+
+	// The lots are right under their order, so the order is as many rows up as the lot is down.
+	cursor := m.table.Cursor() - (row.sale + 1)
+	m.expanded[row.order.Number] = !m.expanded[row.order.Number]
+	m.updateRows()
+	m.table.SetCursor(cursor)
 }
 
 // askToDelete opens a dialog asking whether to delete the selected sale, which sends a DeleteSalesMsg
@@ -338,11 +404,32 @@ func (m *SalesModel) deleteSalesCmd(ids []int) tea.Cmd {
 	}
 }
 
-// updateRows fills the table with a row for every sale of the portfolio.
+// updateRows fills the table with a row for every order of the portfolio, and one for each lot of
+// those that are expanded.
 func (m *SalesModel) updateRows() {
-	rows := make([]table.Row, len(m.portfolio.Sales))
-	for i, sale := range m.portfolio.Sales {
-		rows[i] = shownSale(m, saleRow(sale, m.portfolio.GainsTaxRate))
+	rate := m.portfolio.GainsTaxRate
+	m.rows = nil
+	var rows []table.Row
+	add := func(row salesTableRow, cells table.Row) {
+		m.rows = append(m.rows, row)
+		rows = append(rows, shownSale(m, cells))
+	}
+
+	for _, order := range portfolio.Orders(m.portfolio.Sales) {
+		if len(order.Sales) == 1 {
+			add(salesTableRow{order: order}, saleRow(order.Sales[0], rate))
+			continue
+		}
+
+		expanded := m.expanded[order.Number]
+		add(salesTableRow{order: order, sale: -1}, orderRow(order, rate, expanded))
+		if !expanded {
+			continue
+		}
+
+		for i, sale := range order.Sales {
+			add(salesTableRow{order: order, sale: i}, orderLotRow(sale, rate, i == len(order.Sales)-1))
+		}
 	}
 
 	setRows(&m.table, rows)
@@ -374,15 +461,42 @@ func (m *SalesModel) View() tea.View {
 }
 
 // headerView renders the two lines above the table: what the sales have realized and what tax is
-// still owed on it on the left, and the account values on the right. Under the summary is the note of the selected sale, which the
-// table has no column for, all of its lines on that one, or the prices if the sale has no note.
+// still owed on it on the left, and the account values on the right. Under the
+// summary is what the table has no column for of the selected sale or order, or the prices if there
+// is no such thing.
 func (m *SalesModel) headerView() string {
 	var note string
-	if sale, ok := m.selected(); ok {
-		note = strings.Join(strings.Fields(strings.ReplaceAll(sale.Note, "\n", " · ")), " ")
+	if row, ok := m.selectedRow(); ok {
+		note = saleNote(row)
 	}
 
 	return notedHeader(realizedSummary(m.portfolio.Sales, m.portfolio.GainsTaxRate), note, m.portfolio, m.err, m.width-cellPadding, m.style)
+}
+
+// saleNote says on one line what the table has no column for of the sale or the order in row: the
+// number of the order, which the table cuts short where it has no room, how many lots it sold from,
+// and the note, all of its lines on that one. The sales of an order that was entered as one have the
+// same note, which is said once.
+func saleNote(row salesTableRow) string {
+	var parts []string
+	if row.order.Number != "" {
+		parts = append(parts, "Order "+row.order.Number)
+	}
+	if row.sale < 0 {
+		parts = append(parts, count(len(row.order.Sales), "lot"))
+	}
+
+	var notes []string
+	for _, sale := range row.sales() {
+		if sale.Note != "" && !slices.Contains(notes, sale.Note) {
+			notes = append(notes, sale.Note)
+		}
+	}
+	for _, note := range notes {
+		parts = append(parts, strings.Join(strings.Fields(strings.ReplaceAll(note, "\n", " · ")), " "))
+	}
+
+	return strings.Join(parts, " · ")
 }
 
 // helpView renders the keys worth knowing in two lines, as every view does: getting around on the
@@ -415,7 +529,18 @@ func (m *SalesModel) helpView() string {
 		toggle.SetHelp(toggle.Help().Key, "unclear tax")
 	}
 
-	return help.ShortHelpView([]key.Binding{nav.LineUp, nav.LineDown, m.keys.Quit}) + "\n" +
+	// Only an order of several lots has any to show, so only there is the key worth knowing.
+	first := []key.Binding{nav.LineUp, nav.LineDown}
+	if row, ok := m.selectedRow(); ok && len(row.order.Sales) > 1 {
+		lots := m.keys.Details
+		lots.SetHelp(lots.Help().Key, "show lots")
+		if m.expanded[row.order.Number] {
+			lots.SetHelp(lots.Help().Key, "hide lots")
+		}
+		first = append(first, lots)
+	}
+
+	return help.ShortHelpView(append(first, m.keys.Quit)) + "\n" +
 		help.ShortHelpView([]key.Binding{plan, m.keys.Delete, toggle, m.keys.ClearYear})
 }
 
@@ -453,33 +578,65 @@ func realizedSummary(sales []portfolio.Sale, rate decimal.NullDecimal) string {
 // was sold from, the shares and the price of one, what the sale brought in, the tax on its gain at
 // rate, and the gain. The numbers are right-aligned and padded out like those of the other tables.
 func saleRow(sale portfolio.Sale, rate decimal.NullDecimal) table.Row {
+	row := orderRow(portfolio.Order{Sales: []portfolio.Sale{sale}}, rate, false)
+	row[0] = sale.Date.Format(time.DateOnly)
+	row[saleGrantColumn] = sale.Grant
+
+	return row
+}
+
+// orderLotRow renders one sale of an order as the row under that of the order, which already says
+// when it was sold: in place of that day is the one its lot was acquired on, which is what tells it
+// from the other lots of the same grant. last is whether it is the last of the order.
+func orderLotRow(sale portfolio.Sale, rate decimal.NullDecimal, last bool) table.Row {
+	mark := lotMark
+	if last {
+		mark = lastLotMark
+	}
+
+	row := saleRow(sale, rate)
+	row[0] = mark + " " + sale.Acquired.Format(time.DateOnly)
+
+	return row
+}
+
+// orderRow renders an order of several lots as one row of the Sales table, with what its sales come
+// to together and its number where a sale has its grant. It is marked as one that can be expanded,
+// or that is. It has to have a sale.
+func orderRow(order portfolio.Order, rate decimal.NullDecimal, expanded bool) table.Row {
+	mark := collapsedMark
+	if expanded {
+		mark = expandedMark
+	}
+
 	gain := noValue
-	if amount, known := sale.Gain(); known {
+	if amount, known := order.Gain(); known {
 		gain = formatGain(amount)
 	}
 
+	first := order.Sales[0]
 	return table.Row{
-		sale.Date.Format(time.DateOnly),
-		sale.Symbol,
-		sale.Grant,
-		fmt.Sprintf("%*s", sharesColumnWidth, sale.Shares),
-		fmt.Sprintf("%*s", priceColumnWidth, portfolio.FormatUSD(sale.Price)),
-		fmt.Sprintf("%*s", valueColumnWidth, portfolio.FormatUSD(sale.Proceeds())),
-		fmt.Sprintf("%*s", taxColumnWidth, saleTax(sale, rate)),
-		fmt.Sprintf("%*s", valueColumnWidth, gain),
+		first.Date.Format(time.DateOnly) + " " + mark,
+		first.Symbol,
+		"#" + order.Number,
+		fmt.Sprintf("%*s", sharesColumnWidth, order.Shares()),
+		fmt.Sprintf("%*s", priceColumnWidth, portfolio.FormatUSD(order.Price())),
+		fmt.Sprintf("%*s", saleAmountColumnWidth, portfolio.FormatUSD(order.Proceeds())),
+		fmt.Sprintf("%*s", taxColumnWidth, orderTax(order, rate)),
+		fmt.Sprintf("%*s", saleAmountColumnWidth, gain),
 	}
 }
 
-// saleTax renders the tax on the gain of sale at rate, which is in percent and not valid if the
-// account has none. A sale that is cleared has its tax checked off, whether or not folio can say
+// orderTax renders the tax on the gain of order at rate, which is in percent and not valid if the
+// account has none. An order that is cleared has its tax checked off, whether or not folio can say
 // how much it was: that it is settled is the user's to say.
-func saleTax(sale portfolio.Sale, rate decimal.NullDecimal) string {
+func orderTax(order portfolio.Order, rate decimal.NullDecimal) string {
 	tax := noValue
-	if amount, known := sale.Tax(rate.Decimal); known && rate.Valid {
+	if amount, known := order.Tax(rate.Decimal); known && rate.Valid {
 		tax = portfolio.FormatUSD(amount)
 	}
 
-	if sale.Cleared {
+	if order.Cleared() {
 		return clearedMark + " " + tax
 	}
 
