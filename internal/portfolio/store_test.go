@@ -430,8 +430,8 @@ func newSalesStore(t *testing.T) *SQLiteStore {
 }
 
 // TestStore_SaveSale covers recording that shares of a lot were sold: the sale comes back with an ID
-// of its own and with what the store knows of the lot it was sold from - the stock, what a share of
-// it cost and the grant it came from - which is what the proceeds are a gain against.
+// of its own, with the number of its order and with what the store knows of the lot it was sold from - the stock, what a share of
+// it cost, the grant it came from and the day it was acquired - which is what the proceeds are a gain against.
 func TestStore_SaveSale(t *testing.T) {
 	s := newSalesStore(t)
 
@@ -445,6 +445,7 @@ func TestStore_SaveSale(t *testing.T) {
 		Shares: shares("50"),
 		Price:  shares("410.2"),
 		Note:   "for the kitchen\nsold in two orders",
+		Order:  "100200300",
 	})
 	require.NoError(t, err)
 
@@ -458,9 +459,12 @@ func TestStore_SaveSale(t *testing.T) {
 			Shares: shares("50"),
 			Price:  shares("410.2"),
 			Note:   "for the kitchen\nsold in two orders",
+			Order:  "100200300",
 			Symbol: "PANW",
 			Cost:   shares("162.5"),
 			Grant:  "Payout",
+
+			Acquired: day("2025-08-01"),
 		},
 	}
 	assert.Equal(t, expected, sales)

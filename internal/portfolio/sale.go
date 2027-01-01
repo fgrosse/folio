@@ -30,13 +30,19 @@ type Sale struct {
 	// is once the tax return of its year is done. Until then that tax is owed.
 	Cleared bool
 
-	// Symbol, Cost and Grant are those of the lot the shares were sold from: its stock, what one
-	// share of it cost, which is zero if that is not known, and the name of the grant it was
-	// released from, if any. The store fills them in when it lists sales, and ignores them when it
-	// saves one.
-	Symbol string
-	Cost   decimal.Decimal
-	Grant  string
+	// Order is the number the broker gave the order the shares were sold in, or empty if it was not
+	// written down. One order can sell shares of several lots, which are a sale each, and the number
+	// they share is what makes them one Order.
+	Order string
+
+	// Symbol, Cost, Grant and Acquired are those of the lot the shares were sold from: its stock,
+	// what one share of it cost, which is zero if that is not known, the name of the grant it was
+	// released from, if any, and the day it was acquired. The store fills them in when it lists
+	// sales, and ignores them when it saves one.
+	Symbol   string
+	Cost     decimal.Decimal
+	Grant    string
+	Acquired time.Time
 }
 
 // Validate says what a sale is missing to have happened: shares that were sold, a price they sold

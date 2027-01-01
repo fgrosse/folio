@@ -245,24 +245,26 @@ func (s *SQLiteStore) DeleteLot(id int) error {
 }
 
 // Sales lists every sale in the order of their days, and sales of the same day in the order they
-// were saved, each with the stock, the cost and the grant of the lot it was sold from.
+// were saved, each with the stock, the cost, the grant and the day of the lot it was sold from.
 func (s *SQLiteStore) Sales() ([]Sale, error) {
 	var rows []struct {
-		ID      int                 `db:"id"`
-		LotID   int                 `db:"lot_id"`
-		Date    time.Time           `db:"sold_on"`
-		Shares  decimal.Decimal     `db:"shares"`
-		Price   decimal.Decimal     `db:"price"`
-		Note    string              `db:"note"`
-		Cleared bool                `db:"cleared"`
-		Symbol  string              `db:"symbol"`
-		Cost    decimal.NullDecimal `db:"cost"`
-		Grant   string              `db:"grant_name"`
+		ID       int                 `db:"id"`
+		LotID    int                 `db:"lot_id"`
+		Date     time.Time           `db:"sold_on"`
+		Shares   decimal.Decimal     `db:"shares"`
+		Price    decimal.Decimal     `db:"price"`
+		Note     string              `db:"note"`
+		Cleared  bool                `db:"cleared"`
+		Order    string              `db:"order_number"`
+		Symbol   string              `db:"symbol"`
+		Cost     decimal.NullDecimal `db:"cost"`
+		Grant    string              `db:"grant_name"`
+		Acquired time.Time           `db:"acquired_on"`
 	}
 
 	err := s.db.Select(&rows, `
-		SELECT sales.id, sales.lot_id, sales.sold_on, sales.shares, sales.price, sales.note, sales.cleared,
-			lots.symbol, lots.cost, coalesce(grants.name, '') AS grant_name
+		SELECT sales.id, sales.lot_id, sales.sold_on, sales.shares, sales.price, sales.note, sales.cleared, sales.order_number,
+			lots.symbol, lots.cost, lots.acquired_on, coalesce(grants.name, '') AS grant_name
 		FROM sales
 			JOIN lots ON lots.id = sales.lot_id
 			LEFT JOIN vests ON vests.id = lots.vest_id
@@ -275,16 +277,18 @@ func (s *SQLiteStore) Sales() ([]Sale, error) {
 	sales := make([]Sale, len(rows))
 	for i, r := range rows {
 		sales[i] = Sale{
-			ID:      r.ID,
-			LotID:   r.LotID,
-			Date:    r.Date,
-			Shares:  r.Shares,
-			Price:   r.Price,
-			Note:    r.Note,
-			Cleared: r.Cleared,
-			Symbol:  r.Symbol,
-			Cost:    r.Cost.Decimal,
-			Grant:   r.Grant,
+			ID:       r.ID,
+			LotID:    r.LotID,
+			Date:     r.Date,
+			Shares:   r.Shares,
+			Price:    r.Price,
+			Note:     r.Note,
+			Cleared:  r.Cleared,
+			Order:    r.Order,
+			Symbol:   r.Symbol,
+			Cost:     r.Cost.Decimal,
+			Grant:    r.Grant,
+			Acquired: r.Acquired,
 		}
 	}
 
@@ -333,8 +337,8 @@ func (s *SQLiteStore) SaveSale(sale Sale) error {
 	}
 
 	_, err = tx.Exec(
-		`INSERT INTO sales (lot_id, sold_on, shares, price, note) VALUES (?, ?, ?, ?, ?)`,
-		sale.LotID, sale.Date.Format(time.DateOnly), sale.Shares, sale.Price, sale.Note,
+		`INSERT INTO sales (lot_id, sold_on, shares, price, note, order_number) VALUES (?, ?, ?, ?, ?, ?)`,
+		sale.LotID, sale.Date.Format(time.DateOnly), sale.Shares, sale.Price, sale.Note, sale.Order,
 	)
 	if err != nil {
 		return err
