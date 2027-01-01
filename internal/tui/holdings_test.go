@@ -610,6 +610,9 @@ func TestHoldingsModel_MarkOneStock(t *testing.T) {
 
 	assert.Len(t, m.markedLots(), 1)
 	assert.Contains(t, ansi.Strip(m.View().Content), "an order sells one stock, and the marked lots are PANW")
+
+	m.Update(keyPressed("k"))
+	assert.NotContains(t, ansi.Strip(m.View().Content), "an order sells one stock", "the next key should take the error away")
 }
 
 // TestHoldingsModel_SellOrder covers recording an order that sold from several lots: with lots marked,

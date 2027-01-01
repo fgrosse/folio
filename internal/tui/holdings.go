@@ -89,6 +89,7 @@ type HoldingsModel struct {
 	portfolio Portfolio        // the account as it was last loaded
 	lots      []portfolio.Lot  // the lots on display, as the table shows them: those with shares left
 	marked    map[int]bool     // the IDs of the lots to sell in one order
+	markErr   error            // why the last key did not mark a lot, nil unless it was refused
 	err       error            // why the last load failed or had no fresh quotes, nil unless it did
 
 	refreshInterval time.Duration   // how long the quotes are left alone before they are fetched again
@@ -313,6 +314,7 @@ func (m *HoldingsModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 		return m, cmd
 	}
 
+	m.markErr = nil
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
@@ -364,7 +366,7 @@ func (m *HoldingsModel) markSelected() {
 
 	lot := m.lots[i]
 	if marked := m.markedLots(); len(marked) > 0 && marked[0].Symbol != lot.Symbol {
-		m.err = fmt.Errorf("an order sells one stock, and the marked lots are %s", marked[0].Symbol)
+		m.markErr = fmt.Errorf("an order sells one stock, and the marked lots are %s", marked[0].Symbol)
 		return
 	}
 
@@ -790,7 +792,12 @@ func (m *HoldingsModel) headerView() string {
 		summary = count(len(marked), "lot") + " marked · " + positions(marked)
 	}
 
-	return portfolioHeader(summary, m.portfolio, m.err, m.width-cellPadding, m.style)
+	err := m.err
+	if m.markErr != nil {
+		err = m.markErr
+	}
+
+	return portfolioHeader(summary, m.portfolio, err, m.width-cellPadding, m.style)
 }
 
 // helpView renders the keys worth knowing in two lines, as every view does: getting around on the
