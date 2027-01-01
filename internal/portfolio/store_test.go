@@ -542,6 +542,40 @@ func TestStore_SaveSaleRefusals(t *testing.T) {
 	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-09-20"), Shares: shares("200"), Price: shares("400")}))
 }
 
+// TestStore_SaveSales covers recording an order that sold from several lots: its sales are saved
+// together, or none of them if one cannot have happened. A later part of the same order may follow
+// by itself, as long as it is of the stock and the day of the order.
+func TestStore_SaveSales(t *testing.T) {
+	s := newSalesStore(t)
+	require.NoError(t, s.SaveLot(Lot{Symbol: "PANW", Shares: shares("5"), Acquired: day("2026-01-10")}))
+	require.NoError(t, s.SaveLot(Lot{Symbol: "AAPL", Shares: shares("5"), Acquired: day("2026-01-10")}))
+
+	sale := func(lot int, date, n string) Sale {
+		return Sale{LotID: lot, Date: day(date), Shares: shares(n), Price: shares("470.00"), Order: "100200300"}
+	}
+	saved := func() int {
+		sales, err := s.Sales()
+		require.NoError(t, err)
+		return len(sales)
+	}
+
+	err := s.SaveSales([]Sale{sale(1, "2026-11-20", "17"), sale(2, "2026-11-20", "6")})
+	require.EqualError(t, err, "the lot has 5 shares left, not 6")
+	assert.Equal(t, 0, saved(), "an order should be saved whole or not at all")
+
+	require.NoError(t, s.SaveSales([]Sale{sale(1, "2026-11-20", "17"), sale(2, "2026-11-20", "3")}))
+	assert.Equal(t, 2, saved())
+
+	err = s.SaveSales([]Sale{sale(3, "2026-11-20", "1")})
+	require.EqualError(t, err, "order 100200300 sells PANW, not AAPL")
+	err = s.SaveSales([]Sale{sale(1, "2026-12-05", "1")})
+	require.EqualError(t, err, "order 100200300 is of 2026-11-20, not 2026-12-05")
+	assert.Equal(t, 2, saved())
+
+	require.NoError(t, s.SaveSales([]Sale{sale(2, "2026-11-20", "2")}))
+	assert.Equal(t, 3, saved())
+}
+
 // TestStore_ClearSales covers settling the tax on sales: several are marked as cleared at once, as
 // the sales of a year are when its tax return is done, and one can be marked as not cleared again. A
 // sale is recorded as not cleared. If one of the sales does not exist, none of them is changed.

@@ -295,25 +295,45 @@ func (s *SQLiteStore) Sales() ([]Sale, error) {
 	return sales, nil
 }
 
-// SaveSale records a new sale of shares of the lot it names, which has to be valid. The lot has to
-// exist, to have been acquired by the day of the sale, and to have that many shares left once its
-// earlier sales are taken off.
+// SaveSale records a new sale by itself, as SaveSales does several.
 func (s *SQLiteStore) SaveSale(sale Sale) error {
-	if err := sale.Validate(); err != nil {
-		return err
-	}
+	return s.SaveSales([]Sale{sale})
+}
 
+// SaveSales records new sales of shares of the lots they name, such as those of one order, all of
+// them or none. Every sale has to be valid. Its lot has to exist, to have been acquired by the day of
+// the sale, and to have that many shares left once its earlier sales are taken off. Its order, if it
+// has one, has to be of its stock and day, with the sales of that order that are there already.
+func (s *SQLiteStore) SaveSales(sales []Sale) error {
 	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // does nothing once the transaction is committed
 
+	for _, sale := range sales {
+		if err := saveSale(tx, sale); err != nil {
+			return err
+		}
+		if err := validateOrder(tx, sale.Order); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}
+
+// saveSale records sale as a part of tx.
+func saveSale(tx *sqlx.Tx, sale Sale) error {
+	if err := sale.Validate(); err != nil {
+		return err
+	}
+
 	var lot struct {
 		Shares   decimal.Decimal `db:"shares"`
 		Acquired time.Time       `db:"acquired_on"`
 	}
-	err = tx.Get(&lot, `SELECT shares, acquired_on FROM lots WHERE id = ?`, sale.LotID)
+	err := tx.Get(&lot, `SELECT shares, acquired_on FROM lots WHERE id = ?`, sale.LotID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return fmt.Errorf("no lot with ID %d", sale.LotID)
@@ -340,11 +360,36 @@ func (s *SQLiteStore) SaveSale(sale Sale) error {
 		`INSERT INTO sales (lot_id, sold_on, shares, price, note, order_number) VALUES (?, ?, ?, ?, ?, ?)`,
 		sale.LotID, sale.Date.Format(time.DateOnly), sale.Shares, sale.Price, sale.Note, sale.Order,
 	)
+
+	return err
+}
+
+// validateOrder checks that the sales that have number in tx, which may have changed them, are still
+// one order. Sales without a number are not in any order together.
+func validateOrder(tx *sqlx.Tx, number string) error {
+	if number == "" {
+		return nil
+	}
+
+	var rows []struct {
+		Symbol string    `db:"symbol"`
+		Date   time.Time `db:"sold_on"`
+	}
+	err := tx.Select(&rows, `
+		SELECT lots.symbol, sales.sold_on
+		FROM sales JOIN lots ON lots.id = sales.lot_id
+		WHERE sales.order_number = ?
+		ORDER BY sales.id`, number)
 	if err != nil {
 		return err
 	}
 
-	return tx.Commit()
+	order := Order{Number: number}
+	for _, r := range rows {
+		order.Sales = append(order.Sales, Sale{Symbol: r.Symbol, Date: r.Date})
+	}
+
+	return order.Validate()
 }
 
 // ClearSales marks the sales with the given IDs as cleared, or as not cleared: whether the tax on
