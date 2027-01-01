@@ -124,7 +124,7 @@ func (s *SQLiteStore) Lots() ([]Lot, error) {
 		return nil, err
 	}
 
-	sold, err := s.sold()
+	sold, err := soldShares(s.db)
 	if err != nil {
 		return nil, err
 	}
@@ -145,14 +145,14 @@ func (s *SQLiteStore) Lots() ([]Lot, error) {
 	return lots, nil
 }
 
-// sold returns how many shares have been sold from each lot that has sales, by the ID of the lot.
+// soldShares returns how many shares have been sold from each lot that has sales, by the ID of the lot.
 // The shares are added up here rather than by the database, which would do it in floating point.
-func (s *SQLiteStore) sold() (map[int]decimal.Decimal, error) {
+func soldShares(db sqlx.Queryer) (map[int]decimal.Decimal, error) {
 	var rows []struct {
 		LotID  int             `db:"lot_id"`
 		Shares decimal.Decimal `db:"shares"`
 	}
-	if err := s.db.Select(&rows, `SELECT lot_id, shares FROM sales`); err != nil {
+	if err := sqlx.Select(db, &rows, `SELECT lot_id, shares FROM sales`); err != nil {
 		return nil, err
 	}
 
@@ -167,7 +167,8 @@ func (s *SQLiteStore) sold() (map[int]decimal.Decimal, error) {
 // SaveLot records a lot, which has to be valid: a new one if its ID is zero, and otherwise it
 // replaces the lot with that ID, which has to exist. A lot that a vest was released into stays that
 // vest's whatever else about it is replaced, and with it the grant it is from. A lot cannot be
-// replaced by one with fewer shares than were sold from it.
+// replaced by one with fewer shares than were sold from it, nor by one of another stock if it was sold
+// in one order with other lots, which an order has only one stock for.
 func (s *SQLiteStore) SaveLot(lot Lot) error {
 	if err := lot.Validate(); err != nil {
 		return err
@@ -182,7 +183,13 @@ func (s *SQLiteStore) SaveLot(lot Lot) error {
 		return err
 	}
 
-	sold, err := s.sold()
+	tx, err := s.db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // does nothing once the transaction is committed
+
+	sold, err := soldShares(tx)
 	if err != nil {
 		return err
 	}
@@ -190,7 +197,7 @@ func (s *SQLiteStore) SaveLot(lot Lot) error {
 		return fmt.Errorf("%s shares of the lot were sold, which is more than %s", sold[lot.ID], lot.Shares)
 	}
 
-	result, err := s.db.Exec(
+	result, err := tx.Exec(
 		`UPDATE lots SET symbol = ?, shares = ?, acquired_on = ?, cost = ? WHERE id = ?`,
 		lot.Symbol, lot.Shares, lot.Acquired.Format(time.DateOnly), nullable(lot.Cost), lot.ID,
 	)
@@ -206,7 +213,17 @@ func (s *SQLiteStore) SaveLot(lot Lot) error {
 		return fmt.Errorf("no lot with ID %d", lot.ID)
 	}
 
-	return nil
+	var orders []string
+	if err := tx.Select(&orders, `SELECT DISTINCT order_number FROM sales WHERE lot_id = ?`, lot.ID); err != nil {
+		return err
+	}
+	for _, number := range orders {
+		if err := validateOrder(tx, number); err != nil {
+			return fmt.Errorf("the lot was sold together with others: %w", err)
+		}
+	}
+
+	return tx.Commit()
 }
 
 // nullable is cost the way the database holds it: NULL for a cost of zero, which stands for a cost

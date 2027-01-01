@@ -576,6 +576,32 @@ func TestStore_SaveSales(t *testing.T) {
 	assert.Equal(t, 3, saved())
 }
 
+// TestStore_SaveLotKeepsOrders covers a lot that was sold in one order with others: it cannot become
+// one of another stock, which would leave the order with two, and stays as it was. Anything else
+// about it can change, and so can the stock of a lot that is the only one of its order.
+func TestStore_SaveLotKeepsOrders(t *testing.T) {
+	s := newSalesStore(t)
+	require.NoError(t, s.SaveLot(Lot{Symbol: "PANW", Shares: shares("5"), Acquired: day("2026-01-10")}))
+	sale := Sale{LotID: 1, Date: day("2026-11-20"), Shares: shares("2"), Price: shares("470"), Order: "100200300"}
+	second := sale
+	second.LotID = 2
+	require.NoError(t, s.SaveSales([]Sale{sale, second}))
+
+	lot := Lot{ID: 2, Symbol: "AAPL", Shares: shares("6"), Acquired: day("2026-01-10")}
+	assert.EqualError(t, s.SaveLot(lot), "the lot was sold together with others: order 100200300 sells PANW, not AAPL")
+	lots, err := s.Lots()
+	require.NoError(t, err)
+	assert.Equal(t, "PANW", lots[1].Symbol)
+	assert.Equal(t, "5", lots[1].Shares.String())
+
+	lot.Symbol = "PANW"
+	require.NoError(t, s.SaveLot(lot))
+
+	require.NoError(t, s.SetOrder([]int{2}, "100200301"))
+	lot.Symbol = "AAPL"
+	require.NoError(t, s.SaveLot(lot))
+}
+
 // TestStore_SetOrder covers grouping sales that are there already: those given the same number are one
 // order from then on, and an empty number takes a sale out of its order again. Sales that cannot be
 // one order are left as they were, and so are all if one of them does not exist.
