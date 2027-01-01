@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -402,8 +403,38 @@ func (s *SQLiteStore) ClearSales(ids []int, cleared bool) error {
 	}
 	defer func() { _ = tx.Rollback() }() // does nothing once the transaction is committed
 
+	if err := execForSales(tx, ids, `UPDATE sales SET cleared = ? WHERE id = ?`, cleared); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// SetOrder makes the sales with the given IDs part of the order with that number, together with the
+// sales that have it already, or of no order if the number is empty. Every one of them has to exist
+// and to be of the stock and the day of the order, or none is changed.
+func (s *SQLiteStore) SetOrder(ids []int, number string) error {
+	tx, err := s.db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // does nothing once the transaction is committed
+
+	if err := execForSales(tx, ids, `UPDATE sales SET order_number = ? WHERE id = ?`, number); err != nil {
+		return err
+	}
+	if err := validateOrder(tx, number); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// execForSales runs statement in tx for every sale in ids, whose ID it takes after args. It fails on
+// one that does not exist.
+func execForSales(tx *sqlx.Tx, ids []int, statement string, args ...any) error {
 	for _, id := range ids {
-		result, err := tx.Exec(`UPDATE sales SET cleared = ? WHERE id = ?`, cleared, id)
+		result, err := tx.Exec(statement, append(slices.Clone(args), id)...)
 		if err != nil {
 			return err
 		}
@@ -417,7 +448,7 @@ func (s *SQLiteStore) ClearSales(ids []int, cleared bool) error {
 		}
 	}
 
-	return tx.Commit()
+	return nil
 }
 
 // DeleteSale deletes the sale with the given ID, which has to exist. Its shares are its lot's again.

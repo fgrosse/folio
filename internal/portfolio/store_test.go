@@ -576,6 +576,38 @@ func TestStore_SaveSales(t *testing.T) {
 	assert.Equal(t, 3, saved())
 }
 
+// TestStore_SetOrder covers grouping sales that are there already: those given the same number are one
+// order from then on, and an empty number takes a sale out of its order again. Sales that cannot be
+// one order are left as they were, and so are all if one of them does not exist.
+func TestStore_SetOrder(t *testing.T) {
+	s := newSalesStore(t)
+	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-11-20"), Shares: shares("17"), Price: shares("470.00")}))
+	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-11-20"), Shares: shares("18"), Price: shares("470.00")}))
+	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-12-05"), Shares: shares("2"), Price: shares("480")}))
+
+	numbers := func() []string {
+		sales, err := s.Sales()
+		require.NoError(t, err)
+
+		var numbers []string
+		for _, sale := range sales {
+			numbers = append(numbers, sale.Order)
+		}
+		return numbers
+	}
+
+	require.NoError(t, s.SetOrder([]int{1}, "100200300"))
+	require.NoError(t, s.SetOrder([]int{2}, "100200300"))
+	assert.Equal(t, []string{"100200300", "100200300", ""}, numbers())
+
+	assert.EqualError(t, s.SetOrder([]int{3}, "100200300"), "order 100200300 is of 2026-11-20, not 2026-12-05")
+	assert.EqualError(t, s.SetOrder([]int{1, 9}, "7"), "no sale with ID 9")
+	assert.Equal(t, []string{"100200300", "100200300", ""}, numbers())
+
+	require.NoError(t, s.SetOrder([]int{1}, ""))
+	assert.Equal(t, []string{"", "100200300", ""}, numbers())
+}
+
 // TestStore_ClearSales covers settling the tax on sales: several are marked as cleared at once, as
 // the sales of a year are when its tax return is done, and one can be marked as not cleared again. A
 // sale is recorded as not cleared. If one of the sales does not exist, none of them is changed.
