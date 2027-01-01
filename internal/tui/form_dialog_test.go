@@ -191,3 +191,31 @@ func TestFormDialog_MaxHeight(t *testing.T) {
 	assert.NotContains(t, view, "Lot 1")
 	assert.Contains(t, view, "Lot 9")
 }
+
+// TestFormDialog_MaxHeightOfNotes covers a window too short for all lines of a field of several: the
+// field gets by with those there are, so that its label and the line that is typed stay in sight, and
+// has all of its lines again once there is room.
+func TestFormDialog_MaxHeightOfNotes(t *testing.T) {
+	fields := []FormField{{Label: "Price"}, {Label: "Notes", Lines: 3}}
+	submit := func([]string) (tea.Msg, error) { return nil, errors.New("refused") }
+	d := NewFormDialog("Sell", fields, submit, 10, DefaultStyle())
+	d.SetBody("the total")
+	d.HandleKeyPress(enterKey)
+	full := d.Layer().Height()
+	d.HandleKeyPress(tabKey)
+
+	d.SetMaxHeight(8)
+	for _, line := range []string{"one", "two", "three"} {
+		for _, key := range keysPressed(line) {
+			d.Update(key)
+		}
+		view := ansi.Strip(d.Layer().GetContent())
+		assert.Equal(t, 8, d.Layer().Height())
+		assert.Contains(t, view, "Notes")
+		assert.Contains(t, view, line)
+		d.HandleKeyPress(enterKey)
+	}
+
+	d.SetMaxHeight(full)
+	assert.Equal(t, full, d.Layer().Height())
+}
