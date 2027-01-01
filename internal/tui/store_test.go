@@ -83,8 +83,8 @@ func (m *MockStore) Sales() ([]portfolio.Sale, error) {
 	return nil, result.Error(1)
 }
 
-func (m *MockStore) SaveSale(sale portfolio.Sale) error {
-	return m.Called(sale).Error(0)
+func (m *MockStore) SaveSales(sales []portfolio.Sale) error {
+	return m.Called(sales).Error(0)
 }
 
 func (m *MockStore) DeleteSales(ids []int) error {

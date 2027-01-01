@@ -483,7 +483,7 @@ func TestHoldingsModel_SellShares(t *testing.T) {
 
 	m.Update(keyPressed("s"))
 	require.True(t, m.CapturesKeys(), "the form should take the keyboard")
-	assert.Equal(t, []string{"", "", "2026-10-02", ""}, m.form.Values())
+	assert.Equal(t, []string{"", "", "2026-10-02", "", ""}, m.form.Values())
 
 	press := func(keys ...tea.Msg) {
 		for _, key := range keys {
@@ -494,6 +494,8 @@ func TestHoldingsModel_SellShares(t *testing.T) {
 	press(tabKey)
 	press(keysPressed("410.2")...)
 	press(tabKey, tabKey)
+	press(keysPressed("100200300")...)
+	press(tabKey)
 	press(keysPressed("for the kitchen")...)
 	press(enterKey)
 	press(keysPressed("in two orders")...)
@@ -505,11 +507,12 @@ func TestHoldingsModel_SellShares(t *testing.T) {
 		Shares: dec("4"),
 		Price:  dec("410.2"),
 		Note:   "for the kitchen\nin two orders",
+		Order:  "100200300",
 	}
 	msg := runCmd(t, cmd)
-	require.Equal(t, SaveSaleMsg{sale: sale}, msg)
+	require.Equal(t, SaveSalesMsg{sales: []portfolio.Sale{sale}}, msg)
 
-	store.On("SaveSale", sale).Return(nil)
+	store.On("SaveSales", []portfolio.Sale{sale}).Return(nil)
 	_, cmd = m.Update(msg)
 	assert.False(t, m.CapturesKeys(), "the form should be closed")
 	assert.IsType(t, PortfolioLoadedMsg{}, runCmd(t, cmd))
@@ -537,7 +540,7 @@ func TestHoldingsModel_SaleFormRefuses(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m, _ := newTestingHoldings(t)
 
-			msg, err := newSale(m.lots[0], day("2026-10-02"))([]string{c.shares, c.price, c.date, ""})
+			msg, err := newSales(m.lots[:1], nil, day("2026-10-02"))([]string{c.shares, c.price, c.date, "", ""})
 
 			assert.Nil(t, msg)
 			assert.EqualError(t, err, c.error)
@@ -546,9 +549,9 @@ func TestHoldingsModel_SaleFormRefuses(t *testing.T) {
 
 	// A price may have its dollar sign, and a form without a day is of today.
 	m, _ := newTestingHoldings(t)
-	msg, err := newSale(m.lots[0], day("2026-10-02"))([]string{"4", "$410.20", "", ""})
+	msg, err := newSales(m.lots[:1], nil, day("2026-10-02"))([]string{"4", "$410.20", "", "", ""})
 	require.NoError(t, err)
-	sale := msg.(SaveSaleMsg).sale
+	sale := msg.(SaveSalesMsg).sales[0]
 	assert.Equal(t, "410.2", sale.Price.String())
 	assert.Equal(t, day("2026-10-02"), sale.Date)
 }
@@ -609,6 +612,85 @@ func TestHoldingsModel_MarkOneStock(t *testing.T) {
 	assert.Contains(t, ansi.Strip(m.View().Content), "an order sells one stock, and the marked lots are PANW")
 }
 
+// TestHoldingsModel_SellOrder covers recording an order that sold from several lots: with lots marked,
+// s opens one form for all of them, with a field for the shares of each, which are all it has left
+// unless changed, and the price, the day, the number of the order and the notes once. What the shares
+// come to is under the fields as they are typed, to compare with what the broker says. Confirming it
+// has the store save a sale for every lot together, and the marks are gone.
+func TestHoldingsModel_SellOrder(t *testing.T) {
+	m, store := newTestingHoldings(t)
+	m.Update(spaceKey)
+	m.Update(spaceKey)
+
+	m.Update(keyPressed("s"))
+	assert.Equal(t, []string{"6", "2.5", "", "2026-10-02", "", ""}, m.form.Values())
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	for _, key := range append(keysPressed("4"), tabKey, tabKey) {
+		m.Update(key)
+	}
+	for _, key := range append(keysPressed("470.00"), tabKey, tabKey) {
+		m.Update(key)
+	}
+	for _, key := range keysPressed("100200300") {
+		m.Update(key)
+	}
+	frame := ansi.Strip(m.View().Content)
+	assert.Contains(t, frame, "6.5 PANW for $3,055.00")
+	golden.RequireEqual(t, frame)
+
+	_, cmd := m.Update(enterKey)
+	msg := runCmd(t, cmd)
+	sale := portfolio.Sale{LotID: 1, Date: day("2026-10-02"), Shares: dec("4"), Price: dec("470.00"), Order: "100200300"}
+	second := sale
+	second.LotID, second.Shares = 2, dec("2.5")
+	require.Equal(t, SaveSalesMsg{sales: []portfolio.Sale{sale, second}}, msg)
+
+	store.On("SaveSales", []portfolio.Sale{sale, second}).Return(nil)
+	_, cmd = m.Update(msg)
+	assert.IsType(t, PortfolioLoadedMsg{}, runCmd(t, cmd))
+	assert.Empty(t, m.markedLots())
+	store.AssertExpectations(t)
+}
+
+// TestNewSales_Order covers what is particular to the form of several lots: one whose field is empty
+// is left out of the order, and what is refused says which lot it is about. Sales that nothing would
+// hold together are refused as well, and so is a number that is that of an order of another day.
+func TestNewSales_Order(t *testing.T) {
+	lots := testPortfolio().Lots
+	earlier := []portfolio.Sale{{Symbol: "PANW", Date: day("2026-09-15"), Order: "7"}}
+
+	cases := map[string]struct {
+		first, second, order string
+		error                string
+	}{
+		"all lots":          {first: "6", second: "2.5", order: "8"},
+		"one lot left out":  {first: "6", second: ""},
+		"another left out":  {first: "0", second: "1"},
+		"all lots left out": {error: "a sale must have more than 0 shares"},
+		"more than are left": {
+			first: "1", second: "3", order: "8",
+			error: "2026-02-15: the lot has 2.5 shares left, not 3",
+		},
+		"no number": {first: "6", second: "2.5", error: "the order needs a number to keep its lots together"},
+		"the number of another order": {
+			first: "6", second: "2.5", order: "7",
+			error: "order 7 is of 2026-09-15, not 2026-10-02",
+		},
+	}
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := newSales(lots, earlier, day("2026-10-02"))([]string{c.first, c.second, "470.00", "", c.order, ""})
+			if c.error == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, c.error)
+		})
+	}
+}
+
 // TestHoldingsModel_CancelSale covers leaving the sale form with esc: it closes, the keys are the
 // view's again, and nothing is saved. In an account without lots there is nothing to sell, and s
 // opens no form.
@@ -621,7 +703,7 @@ func TestHoldingsModel_CancelSale(t *testing.T) {
 
 	assert.Nil(t, cmd)
 	assert.False(t, m.CapturesKeys(), "the form should be closed")
-	store.AssertNotCalled(t, "SaveSale", mock.Anything)
+	store.AssertNotCalled(t, "SaveSales", mock.Anything)
 
 	emptyStore := new(MockStore)
 	emptyStore.returns(Portfolio{})
