@@ -27,8 +27,9 @@ type Store interface {
 	SaveGrant(grant portfolio.Grant) error
 	DeleteGrant(id int) error
 	Sales() ([]portfolio.Sale, error)
-	SaveSale(sale portfolio.Sale) error
-	DeleteSale(id int) error
+	SaveSales(sales []portfolio.Sale) error
+	DeleteSales(ids []int) error
+	SetOrder(ids []int, number string) error
 	ClearSales(ids []int, cleared bool) error
 }
 
@@ -67,6 +68,10 @@ type PortfolioLoadedMsg struct {
 	// quotesErr is why the quotes could not be refreshed before the portfolio was loaded, or not all
 	// of them. The portfolio is as good as any other then, with the quotes the store had.
 	quotesErr error
+
+	// sold is whether the load follows sales that were saved, after which the lots that were marked
+	// for them no longer are.
+	sold bool
 }
 
 // refreshTimeout is how long fetching the quotes of the account may take before the views go on

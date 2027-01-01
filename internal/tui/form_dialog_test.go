@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -157,4 +158,64 @@ func TestFormDialog_Body(t *testing.T) {
 
 	d.SetBody("")
 	assert.NotContains(t, ansi.Strip(d.Layer().GetContent()), "PANW")
+}
+
+// TestFormDialog_MaxHeight covers a form with more fields than the window has lines for, such as that
+// of an order of many lots: it shows as many lines of the fields as fit, among them always the one
+// with the focus, and everything around them. A form that fits is not cut.
+func TestFormDialog_MaxHeight(t *testing.T) {
+	fields := make([]FormField, 9)
+	for i := range fields {
+		fields[i].Label = fmt.Sprintf("Lot %d", i+1)
+	}
+	submit := func([]string) (tea.Msg, error) { return nil, errors.New("refused") }
+	d := NewFormDialog("Sell", fields, submit, 10, DefaultStyle())
+	d.SetBody("the total")
+	d.HandleKeyPress(enterKey)
+	full := d.Layer().Height()
+
+	d.SetMaxHeight(full)
+	assert.Equal(t, full, d.Layer().Height())
+
+	d.SetMaxHeight(10)
+	view := ansi.Strip(d.Layer().GetContent())
+	assert.Equal(t, 10, d.Layer().Height())
+	assert.Contains(t, view, "Lot 1")
+	assert.NotContains(t, view, "Lot 9")
+	assert.Contains(t, view, "the total")
+	assert.Contains(t, view, "refused")
+
+	d.HandleKeyPress(shiftTabKey) // around to the last field
+	view = ansi.Strip(d.Layer().GetContent())
+	assert.Equal(t, 10, d.Layer().Height())
+	assert.NotContains(t, view, "Lot 1")
+	assert.Contains(t, view, "Lot 9")
+}
+
+// TestFormDialog_MaxHeightOfNotes covers a window too short for all lines of a field of several: the
+// field gets by with those there are, so that its label and the line that is typed stay in sight, and
+// has all of its lines again once there is room.
+func TestFormDialog_MaxHeightOfNotes(t *testing.T) {
+	fields := []FormField{{Label: "Price"}, {Label: "Notes", Lines: 3}}
+	submit := func([]string) (tea.Msg, error) { return nil, errors.New("refused") }
+	d := NewFormDialog("Sell", fields, submit, 10, DefaultStyle())
+	d.SetBody("the total")
+	d.HandleKeyPress(enterKey)
+	full := d.Layer().Height()
+	d.HandleKeyPress(tabKey)
+
+	d.SetMaxHeight(8)
+	for _, line := range []string{"one", "two", "three"} {
+		for _, key := range keysPressed(line) {
+			d.Update(key)
+		}
+		view := ansi.Strip(d.Layer().GetContent())
+		assert.Equal(t, 8, d.Layer().Height())
+		assert.Contains(t, view, "Notes")
+		assert.Contains(t, view, line)
+		d.HandleKeyPress(enterKey)
+	}
+
+	d.SetMaxHeight(full)
+	assert.Equal(t, full, d.Layer().Height())
 }

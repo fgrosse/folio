@@ -116,7 +116,8 @@ An account is made of four things:
   what one of them cost that day. Lots are what the current value counts.
 - A **sale** is shares of one lot that were sold on one day, at one price. The lot keeps what it
   was acquired with, and what is left of it is that less its sales. What the sales brought in is
-  the money that was realized, which is stated apart from the three values.
+  the money that was realized, which is stated apart from the three values. Sales with the same
+  order number are shown as the one **order** they were at your broker.
 
 ### The TUI
 
@@ -125,10 +126,10 @@ worked out from. `1`-`4` or `tab` switch views, `q` quits.
 
 | View | Shows | Keys |
 |---|---|---|
-| Holdings | Every lot that has shares left, and what they are worth | `a` add a lot, `e` edit, `s` sell shares of it, `d` delete, `enter` show its details |
+| Holdings | Every lot that has shares left, and what they are worth | `a` add a lot, `e` edit, `s` sell shares of it, `space` mark it to sell several in one order, `d` delete, `enter` show its details |
 | Vesting | Every vest that has not been released, in the order of their days, and what it is worth before and after tax | `r` release a vest that is due |
 | Grants | Every grant, with the shares still to come | `a` add a grant, `d` delete |
-| Sales | Every sale, with what it brought in and gained, and the tax on that gain | `space` mark the tax as cleared, or not, `C` clear every sale of that year, `d` delete |
+| Sales | Every sale, with what it brought in and gained, and the tax on that gain. An order that sold from several lots is one row | `enter` show the lots of an order, `o` set the order number, `space` mark the tax as cleared, or not, `C` clear every sale of that year, `d` delete |
 
 A lot, a grant and a release are typed as one line:
 
@@ -146,9 +147,17 @@ of the first vest. With percentages, the shares are those of the whole grant, an
 is the part of them that vests in one year, spread evenly over the vests of that year in whole
 shares. A schedule that follows neither rule can be listed vest by vest, see `folio grant --help`.
 
-Selling opens a form with a field each for the shares, the price, the day and notes of several
-lines. `tab` moves between the fields, `enter` saves, and in the notes, where `enter` starts a new
+Selling opens a form with a field each for the shares, the price, the day, the number of the order
+at your broker, which may be left out, and notes of several lines. `tab` moves between the fields, `enter` saves, and in the notes, where `enter` starts a new
 line, `ctrl+s` does. The note of a sale shows above the Sales table while the sale is selected.
+
+An order at the broker often sells from several lots. Mark them with `space` in the Holdings view and
+press `s`: the form then has a field for the shares of each lot, filled in with all it has left, and
+the rest once. An empty field leaves its lot out. The line under the fields adds up the shares and
+what they bring in, which should be what your broker says. The Sales view shows such an order as one
+row, which `enter` opens into a row for each lot, with the day the lot was acquired. `d` and `space`
+act on the whole order there, and on one sale in the rows under it. Sales that were entered one by
+one become an order when `o` gives them the same number.
 
 The Sales view keeps track of the tax you owe on what you sold. With a rate set by
 `folio config gains-tax-rate`, every sale shows the tax on its gain, and the line above the table

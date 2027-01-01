@@ -56,7 +56,9 @@ signature or an interface method, renaming something, or changing the type of a 
   share on that day as the lot's cost. The vest keeps the number that vested, so both are there for
   a tax estimate to work from. A *sale* is shares of one lot sold on one day at one price. It is a
   record of its own rather than fewer shares on the lot: the lot keeps what it was acquired with,
-  and what is held is that less its sales. The user says which lot a sale is from.
+  and what is held is that less its sales. The user says which lot a sale is from. An *order* is the
+  sales that share an order number, of one stock on one day. It is derived from them and has no
+  record of its own.
 - **Prices come from behind an interface and are cached in the database.** `portfolio.Quoter` is
   what the domain asks of a source of prices, and `internal/yahoo` is the one there is. The views
   show the last quote the database has and replace it once a fresh one arrives, so the TUI opens

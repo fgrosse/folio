@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -123,7 +124,7 @@ func (s *SQLiteStore) Lots() ([]Lot, error) {
 		return nil, err
 	}
 
-	sold, err := s.sold()
+	sold, err := soldShares(s.db)
 	if err != nil {
 		return nil, err
 	}
@@ -144,14 +145,14 @@ func (s *SQLiteStore) Lots() ([]Lot, error) {
 	return lots, nil
 }
 
-// sold returns how many shares have been sold from each lot that has sales, by the ID of the lot.
+// soldShares returns how many shares have been sold from each lot that has sales, by the ID of the lot.
 // The shares are added up here rather than by the database, which would do it in floating point.
-func (s *SQLiteStore) sold() (map[int]decimal.Decimal, error) {
+func soldShares(db sqlx.Queryer) (map[int]decimal.Decimal, error) {
 	var rows []struct {
 		LotID  int             `db:"lot_id"`
 		Shares decimal.Decimal `db:"shares"`
 	}
-	if err := s.db.Select(&rows, `SELECT lot_id, shares FROM sales`); err != nil {
+	if err := sqlx.Select(db, &rows, `SELECT lot_id, shares FROM sales`); err != nil {
 		return nil, err
 	}
 
@@ -166,7 +167,8 @@ func (s *SQLiteStore) sold() (map[int]decimal.Decimal, error) {
 // SaveLot records a lot, which has to be valid: a new one if its ID is zero, and otherwise it
 // replaces the lot with that ID, which has to exist. A lot that a vest was released into stays that
 // vest's whatever else about it is replaced, and with it the grant it is from. A lot cannot be
-// replaced by one with fewer shares than were sold from it.
+// replaced by one with fewer shares than were sold from it, nor by one of another stock if it was sold
+// in one order with other lots, which an order has only one stock for.
 func (s *SQLiteStore) SaveLot(lot Lot) error {
 	if err := lot.Validate(); err != nil {
 		return err
@@ -181,7 +183,13 @@ func (s *SQLiteStore) SaveLot(lot Lot) error {
 		return err
 	}
 
-	sold, err := s.sold()
+	tx, err := s.db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // does nothing once the transaction is committed
+
+	sold, err := soldShares(tx)
 	if err != nil {
 		return err
 	}
@@ -189,7 +197,7 @@ func (s *SQLiteStore) SaveLot(lot Lot) error {
 		return fmt.Errorf("%s shares of the lot were sold, which is more than %s", sold[lot.ID], lot.Shares)
 	}
 
-	result, err := s.db.Exec(
+	result, err := tx.Exec(
 		`UPDATE lots SET symbol = ?, shares = ?, acquired_on = ?, cost = ? WHERE id = ?`,
 		lot.Symbol, lot.Shares, lot.Acquired.Format(time.DateOnly), nullable(lot.Cost), lot.ID,
 	)
@@ -205,7 +213,17 @@ func (s *SQLiteStore) SaveLot(lot Lot) error {
 		return fmt.Errorf("no lot with ID %d", lot.ID)
 	}
 
-	return nil
+	var orders []string
+	if err := tx.Select(&orders, `SELECT DISTINCT order_number FROM sales WHERE lot_id = ?`, lot.ID); err != nil {
+		return err
+	}
+	for _, number := range orders {
+		if err := validateOrder(tx, number); err != nil {
+			return fmt.Errorf("the lot was sold together with others: %w", err)
+		}
+	}
+
+	return tx.Commit()
 }
 
 // nullable is cost the way the database holds it: NULL for a cost of zero, which stands for a cost
@@ -245,24 +263,26 @@ func (s *SQLiteStore) DeleteLot(id int) error {
 }
 
 // Sales lists every sale in the order of their days, and sales of the same day in the order they
-// were saved, each with the stock, the cost and the grant of the lot it was sold from.
+// were saved, each with the stock, the cost, the grant and the day of the lot it was sold from.
 func (s *SQLiteStore) Sales() ([]Sale, error) {
 	var rows []struct {
-		ID      int                 `db:"id"`
-		LotID   int                 `db:"lot_id"`
-		Date    time.Time           `db:"sold_on"`
-		Shares  decimal.Decimal     `db:"shares"`
-		Price   decimal.Decimal     `db:"price"`
-		Note    string              `db:"note"`
-		Cleared bool                `db:"cleared"`
-		Symbol  string              `db:"symbol"`
-		Cost    decimal.NullDecimal `db:"cost"`
-		Grant   string              `db:"grant_name"`
+		ID       int                 `db:"id"`
+		LotID    int                 `db:"lot_id"`
+		Date     time.Time           `db:"sold_on"`
+		Shares   decimal.Decimal     `db:"shares"`
+		Price    decimal.Decimal     `db:"price"`
+		Note     string              `db:"note"`
+		Cleared  bool                `db:"cleared"`
+		Order    string              `db:"order_number"`
+		Symbol   string              `db:"symbol"`
+		Cost     decimal.NullDecimal `db:"cost"`
+		Grant    string              `db:"grant_name"`
+		Acquired time.Time           `db:"acquired_on"`
 	}
 
 	err := s.db.Select(&rows, `
-		SELECT sales.id, sales.lot_id, sales.sold_on, sales.shares, sales.price, sales.note, sales.cleared,
-			lots.symbol, lots.cost, coalesce(grants.name, '') AS grant_name
+		SELECT sales.id, sales.lot_id, sales.sold_on, sales.shares, sales.price, sales.note, sales.cleared, sales.order_number,
+			lots.symbol, lots.cost, lots.acquired_on, coalesce(grants.name, '') AS grant_name
 		FROM sales
 			JOIN lots ON lots.id = sales.lot_id
 			LEFT JOIN vests ON vests.id = lots.vest_id
@@ -275,41 +295,63 @@ func (s *SQLiteStore) Sales() ([]Sale, error) {
 	sales := make([]Sale, len(rows))
 	for i, r := range rows {
 		sales[i] = Sale{
-			ID:      r.ID,
-			LotID:   r.LotID,
-			Date:    r.Date,
-			Shares:  r.Shares,
-			Price:   r.Price,
-			Note:    r.Note,
-			Cleared: r.Cleared,
-			Symbol:  r.Symbol,
-			Cost:    r.Cost.Decimal,
-			Grant:   r.Grant,
+			ID:       r.ID,
+			LotID:    r.LotID,
+			Date:     r.Date,
+			Shares:   r.Shares,
+			Price:    r.Price,
+			Note:     r.Note,
+			Cleared:  r.Cleared,
+			Order:    r.Order,
+			Symbol:   r.Symbol,
+			Cost:     r.Cost.Decimal,
+			Grant:    r.Grant,
+			Acquired: r.Acquired,
 		}
 	}
 
 	return sales, nil
 }
 
-// SaveSale records a new sale of shares of the lot it names, which has to be valid. The lot has to
-// exist, to have been acquired by the day of the sale, and to have that many shares left once its
-// earlier sales are taken off.
+// SaveSale records a new sale by itself, as SaveSales does several.
 func (s *SQLiteStore) SaveSale(sale Sale) error {
-	if err := sale.Validate(); err != nil {
-		return err
-	}
+	return s.SaveSales([]Sale{sale})
+}
 
+// SaveSales records new sales of shares of the lots they name, such as those of one order, all of
+// them or none. Every sale has to be valid. Its lot has to exist, to have been acquired by the day of
+// the sale, and to have that many shares left once its earlier sales are taken off. Its order, if it
+// has one, has to be of its stock and day, with the sales of that order that are there already.
+func (s *SQLiteStore) SaveSales(sales []Sale) error {
 	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // does nothing once the transaction is committed
 
+	for _, sale := range sales {
+		if err := saveSale(tx, sale); err != nil {
+			return err
+		}
+		if err := validateOrder(tx, sale.Order); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}
+
+// saveSale records sale as a part of tx.
+func saveSale(tx *sqlx.Tx, sale Sale) error {
+	if err := sale.Validate(); err != nil {
+		return err
+	}
+
 	var lot struct {
 		Shares   decimal.Decimal `db:"shares"`
 		Acquired time.Time       `db:"acquired_on"`
 	}
-	err = tx.Get(&lot, `SELECT shares, acquired_on FROM lots WHERE id = ?`, sale.LotID)
+	err := tx.Get(&lot, `SELECT shares, acquired_on FROM lots WHERE id = ?`, sale.LotID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return fmt.Errorf("no lot with ID %d", sale.LotID)
@@ -333,14 +375,39 @@ func (s *SQLiteStore) SaveSale(sale Sale) error {
 	}
 
 	_, err = tx.Exec(
-		`INSERT INTO sales (lot_id, sold_on, shares, price, note) VALUES (?, ?, ?, ?, ?)`,
-		sale.LotID, sale.Date.Format(time.DateOnly), sale.Shares, sale.Price, sale.Note,
+		`INSERT INTO sales (lot_id, sold_on, shares, price, note, order_number) VALUES (?, ?, ?, ?, ?, ?)`,
+		sale.LotID, sale.Date.Format(time.DateOnly), sale.Shares, sale.Price, sale.Note, sale.Order,
 	)
+
+	return err
+}
+
+// validateOrder checks that the sales that have number in tx, which may have changed them, are still
+// one order. Sales without a number are not in any order together.
+func validateOrder(tx *sqlx.Tx, number string) error {
+	if number == "" {
+		return nil
+	}
+
+	var rows []struct {
+		Symbol string    `db:"symbol"`
+		Date   time.Time `db:"sold_on"`
+	}
+	err := tx.Select(&rows, `
+		SELECT lots.symbol, sales.sold_on
+		FROM sales JOIN lots ON lots.id = sales.lot_id
+		WHERE sales.order_number = ?
+		ORDER BY sales.id`, number)
 	if err != nil {
 		return err
 	}
 
-	return tx.Commit()
+	order := Order{Number: number}
+	for _, r := range rows {
+		order.Sales = append(order.Sales, Sale{Symbol: r.Symbol, Date: r.Date})
+	}
+
+	return order.Validate()
 }
 
 // ClearSales marks the sales with the given IDs as cleared, or as not cleared: whether the tax on
@@ -353,8 +420,38 @@ func (s *SQLiteStore) ClearSales(ids []int, cleared bool) error {
 	}
 	defer func() { _ = tx.Rollback() }() // does nothing once the transaction is committed
 
+	if err := execForSales(tx, ids, `UPDATE sales SET cleared = ? WHERE id = ?`, cleared); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// SetOrder makes the sales with the given IDs part of the order with that number, together with the
+// sales that have it already, or of no order if the number is empty. Every one of them has to exist
+// and to be of the stock and the day of the order, or none is changed.
+func (s *SQLiteStore) SetOrder(ids []int, number string) error {
+	tx, err := s.db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // does nothing once the transaction is committed
+
+	if err := execForSales(tx, ids, `UPDATE sales SET order_number = ? WHERE id = ?`, number); err != nil {
+		return err
+	}
+	if err := validateOrder(tx, number); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// execForSales runs statement in tx for every sale in ids, whose ID it takes after args. It fails on
+// one that does not exist.
+func execForSales(tx *sqlx.Tx, ids []int, statement string, args ...any) error {
 	for _, id := range ids {
-		result, err := tx.Exec(`UPDATE sales SET cleared = ? WHERE id = ?`, cleared, id)
+		result, err := tx.Exec(statement, append(slices.Clone(args), id)...)
 		if err != nil {
 			return err
 		}
@@ -368,25 +465,23 @@ func (s *SQLiteStore) ClearSales(ids []int, cleared bool) error {
 		}
 	}
 
-	return tx.Commit()
+	return nil
 }
 
-// DeleteSale deletes the sale with the given ID, which has to exist. Its shares are its lot's again.
-func (s *SQLiteStore) DeleteSale(id int) error {
-	result, err := s.db.Exec(`DELETE FROM sales WHERE id = ?`, id)
+// DeleteSales deletes the sales with the given IDs, such as those of one order, all of them or none
+// if one does not exist. Their shares are their lots' again.
+func (s *SQLiteStore) DeleteSales(ids []int) error {
+	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }() // does nothing once the transaction is committed
 
-	n, err := result.RowsAffected()
-	if err != nil {
+	if err := execForSales(tx, ids, `DELETE FROM sales WHERE id = ?`); err != nil {
 		return err
 	}
-	if n == 0 {
-		return fmt.Errorf("no sale with ID %d", id)
-	}
 
-	return nil
+	return tx.Commit()
 }
 
 // Grants lists every grant in the order they were saved, each with its vests in the order of

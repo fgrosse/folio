@@ -430,8 +430,8 @@ func newSalesStore(t *testing.T) *SQLiteStore {
 }
 
 // TestStore_SaveSale covers recording that shares of a lot were sold: the sale comes back with an ID
-// of its own and with what the store knows of the lot it was sold from - the stock, what a share of
-// it cost and the grant it came from - which is what the proceeds are a gain against.
+// of its own, with the number of its order and with what the store knows of the lot it was sold from - the stock, what a share of
+// it cost, the grant it came from and the day it was acquired - which is what the proceeds are a gain against.
 func TestStore_SaveSale(t *testing.T) {
 	s := newSalesStore(t)
 
@@ -445,6 +445,7 @@ func TestStore_SaveSale(t *testing.T) {
 		Shares: shares("50"),
 		Price:  shares("410.2"),
 		Note:   "for the kitchen\nsold in two orders",
+		Order:  "100200300",
 	})
 	require.NoError(t, err)
 
@@ -458,9 +459,12 @@ func TestStore_SaveSale(t *testing.T) {
 			Shares: shares("50"),
 			Price:  shares("410.2"),
 			Note:   "for the kitchen\nsold in two orders",
+			Order:  "100200300",
 			Symbol: "PANW",
 			Cost:   shares("162.5"),
 			Grant:  "Payout",
+
+			Acquired: day("2025-08-01"),
 		},
 	}
 	assert.Equal(t, expected, sales)
@@ -538,6 +542,98 @@ func TestStore_SaveSaleRefusals(t *testing.T) {
 	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-09-20"), Shares: shares("200"), Price: shares("400")}))
 }
 
+// TestStore_SaveSales covers recording an order that sold from several lots: its sales are saved
+// together, or none of them if one cannot have happened. A later part of the same order may follow
+// by itself, as long as it is of the stock and the day of the order.
+func TestStore_SaveSales(t *testing.T) {
+	s := newSalesStore(t)
+	require.NoError(t, s.SaveLot(Lot{Symbol: "PANW", Shares: shares("5"), Acquired: day("2026-01-10")}))
+	require.NoError(t, s.SaveLot(Lot{Symbol: "AAPL", Shares: shares("5"), Acquired: day("2026-01-10")}))
+
+	sale := func(lot int, date, n string) Sale {
+		return Sale{LotID: lot, Date: day(date), Shares: shares(n), Price: shares("470.00"), Order: "100200300"}
+	}
+	saved := func() int {
+		sales, err := s.Sales()
+		require.NoError(t, err)
+		return len(sales)
+	}
+
+	err := s.SaveSales([]Sale{sale(1, "2026-11-20", "17"), sale(2, "2026-11-20", "6")})
+	require.EqualError(t, err, "the lot has 5 shares left, not 6")
+	assert.Equal(t, 0, saved(), "an order should be saved whole or not at all")
+
+	require.NoError(t, s.SaveSales([]Sale{sale(1, "2026-11-20", "17"), sale(2, "2026-11-20", "3")}))
+	assert.Equal(t, 2, saved())
+
+	err = s.SaveSales([]Sale{sale(3, "2026-11-20", "1")})
+	require.EqualError(t, err, "order 100200300 sells PANW, not AAPL")
+	err = s.SaveSales([]Sale{sale(1, "2026-12-05", "1")})
+	require.EqualError(t, err, "order 100200300 is of 2026-11-20, not 2026-12-05")
+	assert.Equal(t, 2, saved())
+
+	require.NoError(t, s.SaveSales([]Sale{sale(2, "2026-11-20", "2")}))
+	assert.Equal(t, 3, saved())
+}
+
+// TestStore_SaveLotKeepsOrders covers a lot that was sold in one order with others: it cannot become
+// one of another stock, which would leave the order with two, and stays as it was. Anything else
+// about it can change, and so can the stock of a lot that is the only one of its order.
+func TestStore_SaveLotKeepsOrders(t *testing.T) {
+	s := newSalesStore(t)
+	require.NoError(t, s.SaveLot(Lot{Symbol: "PANW", Shares: shares("5"), Acquired: day("2026-01-10")}))
+	sale := Sale{LotID: 1, Date: day("2026-11-20"), Shares: shares("2"), Price: shares("470"), Order: "100200300"}
+	second := sale
+	second.LotID = 2
+	require.NoError(t, s.SaveSales([]Sale{sale, second}))
+
+	lot := Lot{ID: 2, Symbol: "AAPL", Shares: shares("6"), Acquired: day("2026-01-10")}
+	assert.EqualError(t, s.SaveLot(lot), "the lot was sold together with others: order 100200300 sells PANW, not AAPL")
+	lots, err := s.Lots()
+	require.NoError(t, err)
+	assert.Equal(t, "PANW", lots[1].Symbol)
+	assert.Equal(t, "5", lots[1].Shares.String())
+
+	lot.Symbol = "PANW"
+	require.NoError(t, s.SaveLot(lot))
+
+	require.NoError(t, s.SetOrder([]int{2}, "100200301"))
+	lot.Symbol = "AAPL"
+	require.NoError(t, s.SaveLot(lot))
+}
+
+// TestStore_SetOrder covers grouping sales that are there already: those given the same number are one
+// order from then on, and an empty number takes a sale out of its order again. Sales that cannot be
+// one order are left as they were, and so are all if one of them does not exist.
+func TestStore_SetOrder(t *testing.T) {
+	s := newSalesStore(t)
+	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-11-20"), Shares: shares("17"), Price: shares("470.00")}))
+	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-11-20"), Shares: shares("18"), Price: shares("470.00")}))
+	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-12-05"), Shares: shares("2"), Price: shares("480")}))
+
+	numbers := func() []string {
+		sales, err := s.Sales()
+		require.NoError(t, err)
+
+		var numbers []string
+		for _, sale := range sales {
+			numbers = append(numbers, sale.Order)
+		}
+		return numbers
+	}
+
+	require.NoError(t, s.SetOrder([]int{1}, "100200300"))
+	require.NoError(t, s.SetOrder([]int{2}, "100200300"))
+	assert.Equal(t, []string{"100200300", "100200300", ""}, numbers())
+
+	assert.EqualError(t, s.SetOrder([]int{3}, "100200300"), "order 100200300 is of 2026-11-20, not 2026-12-05")
+	assert.EqualError(t, s.SetOrder([]int{1, 9}, "7"), "no sale with ID 9")
+	assert.Equal(t, []string{"100200300", "100200300", ""}, numbers())
+
+	require.NoError(t, s.SetOrder([]int{1}, ""))
+	assert.Equal(t, []string{"", "100200300", ""}, numbers())
+}
+
 // TestStore_ClearSales covers settling the tax on sales: several are marked as cleared at once, as
 // the sales of a year are when its tax return is done, and one can be marked as not cleared again. A
 // sale is recorded as not cleared. If one of the sales does not exist, none of them is changed.
@@ -570,14 +666,14 @@ func TestStore_ClearSales(t *testing.T) {
 	assert.Equal(t, []bool{true, false, false}, cleared())
 }
 
-// TestStore_DeleteSale covers taking a sale back: it is gone, and its shares are the lot's again. A
+// TestStore_DeleteSales covers taking a sale back: it is gone, and its shares are the lot's again. A
 // sale that does not exist cannot be deleted.
-func TestStore_DeleteSale(t *testing.T) {
+func TestStore_DeleteSales(t *testing.T) {
 	s := newSalesStore(t)
 	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-09-15"), Shares: shares("50"), Price: shares("410.2")}))
 	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-09-20"), Shares: shares("10"), Price: shares("400")}))
 
-	require.NoError(t, s.DeleteSale(1))
+	require.NoError(t, s.DeleteSales([]int{1}))
 
 	sales, err := s.Sales()
 	require.NoError(t, err)
@@ -588,7 +684,10 @@ func TestStore_DeleteSale(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "240", lots[0].Remaining().String())
 
-	assert.EqualError(t, s.DeleteSale(7), "no sale with ID 7")
+	assert.EqualError(t, s.DeleteSales([]int{2, 7}), "no sale with ID 7")
+	sales, err = s.Sales()
+	require.NoError(t, err)
+	assert.Len(t, sales, 1, "an order should be deleted whole or not at all")
 }
 
 // TestStore_LotsWithSalesAreKept covers what a sale holds its lot to: the lot cannot be deleted
@@ -603,7 +702,7 @@ func TestStore_LotsWithSalesAreKept(t *testing.T) {
 	fewer := Lot{ID: 1, Symbol: "PANW", Shares: shares("49"), Acquired: day("2025-08-01"), Cost: shares("162.5")}
 	assert.EqualError(t, s.SaveLot(fewer), "50 shares of the lot were sold, which is more than 49")
 
-	require.NoError(t, s.DeleteSale(1))
+	require.NoError(t, s.DeleteSales([]int{1}))
 	require.NoError(t, s.SaveLot(fewer))
 	require.NoError(t, s.DeleteLot(1))
 }

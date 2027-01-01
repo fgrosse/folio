@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 - `mise run install` installs folio to `~/.local/opt/folio/bin/folio` instead of the bin directory of the Go that mise fetched, so it keeps working when that Go is upgraded
 - The TUI fills the width of the terminal, however wide, instead of stopping at 120 columns
+- `space` in the Holdings view marks lots, and `s` then sells all of them in one order: one form with the shares of each lot, and the price, the day, the order number and the notes once. It adds up the shares and what they bring in, to compare with what the broker says
+- The Sales view shows an order that sold from several lots as one row, with its totals and its average price, and `enter` shows its lots. `d` and `space` act on the whole order there
+- `o` in the Sales view sets the order number of a sale, which groups sales that were recorded one by one. The form that sells a single lot has a field for the number too
 
 ## [v1.2.0] - 2026-12-05
 This release is about selling. The Sales view now keeps track of the tax still owed on the gains of

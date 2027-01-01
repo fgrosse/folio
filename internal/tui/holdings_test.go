@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -483,7 +484,7 @@ func TestHoldingsModel_SellShares(t *testing.T) {
 
 	m.Update(keyPressed("s"))
 	require.True(t, m.CapturesKeys(), "the form should take the keyboard")
-	assert.Equal(t, []string{"", "", "2026-10-02", ""}, m.form.Values())
+	assert.Equal(t, []string{"", "", "2026-10-02", "", ""}, m.form.Values())
 
 	press := func(keys ...tea.Msg) {
 		for _, key := range keys {
@@ -494,6 +495,8 @@ func TestHoldingsModel_SellShares(t *testing.T) {
 	press(tabKey)
 	press(keysPressed("410.2")...)
 	press(tabKey, tabKey)
+	press(keysPressed("100200300")...)
+	press(tabKey)
 	press(keysPressed("for the kitchen")...)
 	press(enterKey)
 	press(keysPressed("in two orders")...)
@@ -505,11 +508,12 @@ func TestHoldingsModel_SellShares(t *testing.T) {
 		Shares: dec("4"),
 		Price:  dec("410.2"),
 		Note:   "for the kitchen\nin two orders",
+		Order:  "100200300",
 	}
 	msg := runCmd(t, cmd)
-	require.Equal(t, SaveSaleMsg{sale: sale}, msg)
+	require.Equal(t, SaveSalesMsg{sales: []portfolio.Sale{sale}}, msg)
 
-	store.On("SaveSale", sale).Return(nil)
+	store.On("SaveSales", []portfolio.Sale{sale}).Return(nil)
 	_, cmd = m.Update(msg)
 	assert.False(t, m.CapturesKeys(), "the form should be closed")
 	assert.IsType(t, PortfolioLoadedMsg{}, runCmd(t, cmd))
@@ -537,7 +541,7 @@ func TestHoldingsModel_SaleFormRefuses(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m, _ := newTestingHoldings(t)
 
-			msg, err := newSale(m.lots[0], day("2026-10-02"))([]string{c.shares, c.price, c.date, ""})
+			msg, err := newSales(m.lots[:1], nil, day("2026-10-02"))([]string{c.shares, c.price, c.date, "", ""})
 
 			assert.Nil(t, msg)
 			assert.EqualError(t, err, c.error)
@@ -546,11 +550,222 @@ func TestHoldingsModel_SaleFormRefuses(t *testing.T) {
 
 	// A price may have its dollar sign, and a form without a day is of today.
 	m, _ := newTestingHoldings(t)
-	msg, err := newSale(m.lots[0], day("2026-10-02"))([]string{"4", "$410.20", "", ""})
+	msg, err := newSales(m.lots[:1], nil, day("2026-10-02"))([]string{"4", "$410.20", "", "", ""})
 	require.NoError(t, err)
-	sale := msg.(SaveSaleMsg).sale
+	sale := msg.(SaveSalesMsg).sales[0]
 	assert.Equal(t, "410.2", sale.Price.String())
 	assert.Equal(t, day("2026-10-02"), sale.Date)
+}
+
+// spaceKey marks a lot in the Holdings view.
+var spaceKey = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+
+// TestHoldingsModel_MarkLots covers picking the lots of an order: space marks the selected lot and
+// moves on to the next, the line above the table says how many are marked and what they have left,
+// and space on a marked lot, or esc for all of them, takes the mark away. Nothing is marked in an
+// account without lots.
+func TestHoldingsModel_MarkLots(t *testing.T) {
+	m, _ := newTestingHoldings(t)
+	marked := func() []bool {
+		var marked []bool
+		for _, row := range m.table.Rows() {
+			marked = append(marked, strings.Contains(row[0], "\x1b[1"))
+		}
+		return marked
+	}
+	assert.Contains(t, ansi.Strip(m.View().Content), "space mark")
+
+	m.Update(spaceKey)
+	assert.Equal(t, []bool{true, false}, marked())
+	assert.Equal(t, 1, m.table.Cursor())
+	assert.Contains(t, ansi.Strip(m.View().Content), "1 lot marked · 6 PANW")
+
+	m.Update(spaceKey)
+	assert.Equal(t, []bool{true, true}, marked())
+	assert.Equal(t, 1, m.table.Cursor(), "there is no next lot to move on to")
+	assert.Contains(t, ansi.Strip(m.View().Content), "2 lots marked · 8.5 PANW")
+
+	m.Update(spaceKey)
+	assert.Equal(t, []bool{true, false}, marked())
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	assert.Equal(t, []bool{false, false}, marked())
+	assert.NotContains(t, ansi.Strip(m.View().Content), "marked")
+
+	empty := NewHoldingsModel(new(MockStore), quotes{}, DefaultStyle())
+	empty.Update(spaceKey)
+	assert.Empty(t, empty.markedLots())
+}
+
+// TestHoldingsModel_SellMarkedOfTwoStocks covers a marked lot that was edited to be of another stock
+// than the others: s opens no form for an order that the store would refuse once it is filled in,
+// and the header says why. Without the mark of that lot the others can be sold.
+func TestHoldingsModel_SellMarkedOfTwoStocks(t *testing.T) {
+	m, _ := newTestingHoldings(t)
+	m.Update(spaceKey)
+	m.Update(spaceKey)
+	p := testPortfolio()
+	p.Lots[1].Symbol = "AAPL"
+	m.Update(PortfolioLoadedMsg{portfolio: p})
+
+	m.Update(keyPressed("s"))
+	assert.False(t, m.CapturesKeys(), "there should be no form")
+	assert.Contains(t, ansi.Strip(m.View().Content), "an order sells one stock, and the marked lots are PANW and AAPL")
+
+	m.Update(spaceKey) // on the lot of AAPL
+	m.Update(keyPressed("s"))
+	assert.True(t, m.CapturesKeys())
+}
+
+// TestMarkCell covers how a cell of a marked lot looks: bold and in the color of the style, and only
+// bold where it has a color already, as a gain does, or is on the selected row. It ends just what it
+// began, and not the background the selection puts behind the whole row.
+func TestMarkCell(t *testing.T) {
+	style := DefaultStyle()
+
+	assert.Equal(t, "\x1b[1;38;5;99mPANW\x1b[22;39m", markCell("PANW", style.Marked))
+	assert.Equal(t, "\x1b[1mPANW\x1b[22m", markCell("PANW", lipgloss.NewStyle()))
+}
+
+// TestHoldingsModel_MarkOneStock covers a lot of another stock than those that are marked, which one
+// order cannot sell: it is not marked, and the header says why.
+func TestHoldingsModel_MarkOneStock(t *testing.T) {
+	m, _ := newTestingHoldings(t)
+	p := testPortfolio()
+	p.Lots = append(p.Lots, portfolio.Lot{ID: 3, Symbol: "AAPL", Shares: dec("5"), Acquired: day("2026-03-01")})
+	m.Update(PortfolioLoadedMsg{portfolio: p})
+
+	m.Update(spaceKey)
+	m.table.SetCursor(2)
+	m.Update(spaceKey)
+
+	assert.Len(t, m.markedLots(), 1)
+	assert.Contains(t, ansi.Strip(m.View().Content), "an order sells one stock, and the marked lots are PANW")
+
+	m.Update(keyPressed("k"))
+	assert.NotContains(t, ansi.Strip(m.View().Content), "an order sells one stock", "the next key should take the error away")
+}
+
+// TestHoldingsModel_SellOrder covers recording an order that sold from several lots: with lots marked,
+// s opens one form for all of them, with a field for the shares of each, which are all it has left
+// unless changed, and the price, the day, the number of the order and the notes once. What the shares
+// come to is under the fields as they are typed, to compare with what the broker says. Confirming it
+// has the store save a sale for every lot together, and the marks are gone.
+func TestHoldingsModel_SellOrder(t *testing.T) {
+	m, store := newTestingHoldings(t)
+	m.Update(spaceKey)
+	m.Update(spaceKey)
+
+	m.Update(keyPressed("s"))
+	assert.Equal(t, []string{"6", "2.5", "", "2026-10-02", "", ""}, m.form.Values())
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	for _, key := range append(keysPressed("4"), tabKey, tabKey) {
+		m.Update(key)
+	}
+	for _, key := range append(keysPressed("470.00"), tabKey, tabKey) {
+		m.Update(key)
+	}
+	for _, key := range keysPressed("100200300") {
+		m.Update(key)
+	}
+	frame := ansi.Strip(m.View().Content)
+	assert.Contains(t, frame, "6.5 PANW for $3,055.00")
+	golden.RequireEqual(t, frame)
+
+	_, cmd := m.Update(enterKey)
+	msg := runCmd(t, cmd)
+	sale := portfolio.Sale{LotID: 1, Date: day("2026-10-02"), Shares: dec("4"), Price: dec("470.00"), Order: "100200300"}
+	second := sale
+	second.LotID, second.Shares = 2, dec("2.5")
+	require.Equal(t, SaveSalesMsg{sales: []portfolio.Sale{sale, second}}, msg)
+
+	store.On("SaveSales", []portfolio.Sale{sale, second}).Return(nil)
+	_, cmd = m.Update(msg)
+	m.Update(runCmd(t, cmd))
+	assert.Empty(t, m.markedLots())
+	assert.NotContains(t, m.table.Rows()[0][0], "\x1b[1", "the rows should no longer look marked")
+	store.AssertExpectations(t)
+}
+
+// TestHoldingsModel_SellOrderFails covers an order the store does not save, such as when another folio
+// sold some of its shares in the meantime: the header says why and the lots stay marked, so that
+// selling them again is about the same lots. Quotes that arrive leave the marks alone as well.
+func TestHoldingsModel_SellOrderFails(t *testing.T) {
+	m, store := newTestingHoldings(t)
+	m.Update(spaceKey)
+	m.Update(spaceKey)
+	store.On("SaveSales", mock.Anything).Return(errors.New("the lot has 1 shares left, not 2"))
+
+	_, cmd := m.Update(SaveSalesMsg{sales: []portfolio.Sale{{LotID: 1}, {LotID: 2}}})
+	m.Update(runCmd(t, cmd))
+
+	assert.Contains(t, ansi.Strip(m.View().Content), "the lot has 1 shares left, not 2")
+	assert.Len(t, m.markedLots(), 2)
+
+	m.Update(PortfolioLoadedMsg{portfolio: testPortfolio()})
+	m.Update(keyPressed("s"))
+	assert.Len(t, m.formLots, 2)
+}
+
+// TestHoldingsModel_SellManyLots covers an order of more lots than the window has lines for: the
+// form scrolls rather than make the frame taller, which the terminal would cut off.
+func TestHoldingsModel_SellManyLots(t *testing.T) {
+	m, _ := newTestingHoldings(t)
+	p := testPortfolio()
+	for id := 3; id <= 12; id++ {
+		p.Lots = append(p.Lots, portfolio.Lot{ID: id, Symbol: "PANW", Shares: dec("17"), Acquired: day("2026-03-01")})
+	}
+	m.Update(PortfolioLoadedMsg{portfolio: p})
+	without := lipgloss.Height(m.View().Content)
+	for range p.Lots {
+		m.Update(spaceKey)
+	}
+
+	m.Update(keyPressed("s"))
+
+	frame := ansi.Strip(m.View().Content)
+	assert.Equal(t, without, lipgloss.Height(frame))
+	assert.Contains(t, frame, "Sell PANW of 12 lots")
+	assert.Contains(t, frame, "178.5 PANW")
+}
+
+// TestNewSales_Order covers what is particular to the form of several lots: one whose field is empty
+// is left out of the order, and what is refused says which lot it is about. Sales that nothing would
+// hold together are refused as well, and so is a number that is that of an order of another day.
+func TestNewSales_Order(t *testing.T) {
+	lots := testPortfolio().Lots
+	earlier := []portfolio.Sale{{Symbol: "PANW", Date: day("2026-09-15"), Order: "7"}}
+
+	cases := map[string]struct {
+		first, second, order string
+		error                string
+	}{
+		"all lots":          {first: "6", second: "2.5", order: "8"},
+		"one lot left out":  {first: "6", second: ""},
+		"another left out":  {first: "0", second: "1"},
+		"all lots left out": {error: "a sale must have more than 0 shares"},
+		"more than are left": {
+			first: "1", second: "3", order: "8",
+			error: "2026-02-15: the lot has 2.5 shares left, not 3",
+		},
+		"no number": {first: "6", second: "2.5", error: "the order needs a number to keep its lots together"},
+		"the number of another order": {
+			first: "6", second: "2.5", order: "7",
+			error: "order 7 is of 2026-09-15, not 2026-10-02",
+		},
+	}
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := newSales(lots, earlier, day("2026-10-02"))([]string{c.first, c.second, "470.00", "", c.order, ""})
+			if c.error == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, c.error)
+		})
+	}
 }
 
 // TestHoldingsModel_CancelSale covers leaving the sale form with esc: it closes, the keys are the
@@ -565,7 +780,7 @@ func TestHoldingsModel_CancelSale(t *testing.T) {
 
 	assert.Nil(t, cmd)
 	assert.False(t, m.CapturesKeys(), "the form should be closed")
-	store.AssertNotCalled(t, "SaveSale", mock.Anything)
+	store.AssertNotCalled(t, "SaveSales", mock.Anything)
 
 	emptyStore := new(MockStore)
 	emptyStore.returns(Portfolio{})
@@ -809,11 +1024,11 @@ func TestHoldingsModel_ClosesDetails(t *testing.T) {
 // were.
 func TestHoldingsModel_DetailsHelp(t *testing.T) {
 	m, _ := newTestingHoldings(t)
-	assert.Contains(t, ansi.Strip(m.View().Content), "a add • e edit • s sell • d delete • enter details\n")
+	assert.Contains(t, ansi.Strip(m.View().Content), "a add • e edit • space mark • s sell • d delete • enter details\n")
 
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 
-	assert.Contains(t, ansi.Strip(m.View().Content), "a add • e edit • s sell • d delete • esc close\n")
+	assert.Contains(t, ansi.Strip(m.View().Content), "a add • e edit • space mark • s sell • d delete • esc close\n")
 }
 
 // TestLotDetails covers what the flyout says about a lot, which is what its row has no room for:

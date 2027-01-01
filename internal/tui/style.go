@@ -17,6 +17,11 @@ type Style struct {
 
 	Selected lipgloss.Style
 
+	// Marked is the foreground of a lot that is marked to be sold with others, in the accent of the
+	// selection, which it is a lasting form of. It is bold as well, so that it does not take a
+	// terminal with colors to tell.
+	Marked lipgloss.Style
+
 	// Tab is a view in the tab bar that is not on display. It is there to be found,
 	// not read, so it stays dim.
 	Tab lipgloss.Style
@@ -79,6 +84,8 @@ func DefaultStyle() Style {
 			Foreground(lipgloss.Color("229")).
 			Background(lipgloss.Color("57")).
 			Bold(false),
+		Marked: lipgloss.NewStyle().
+			Foreground(accent),
 		Tab: lipgloss.NewStyle().
 			Foreground(borderColor),
 		TabSelected: lipgloss.NewStyle().

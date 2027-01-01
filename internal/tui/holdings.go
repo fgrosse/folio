@@ -57,6 +57,10 @@ const (
 	saleFormWidth = 44
 	saleNoteLines = 3
 
+	// orderLotLabelWidth is what the day and the grant of a lot have room for in front of its field
+	// in the form of several lots, which then still fits into the narrowest window.
+	orderLotLabelWidth = 24
+
 	// lotPlaceholder shows how a lot is written, in the empty field of the dialog that takes one.
 	lotPlaceholder = "12.5 PANW 2026-03-15 @380.12"
 
@@ -77,23 +81,26 @@ type HoldingsModel struct {
 	now       func() time.Time // the clock that says what today is
 	portfolio Portfolio        // the account as it was last loaded
 	lots      []portfolio.Lot  // the lots on display, as the table shows them: those with shares left
+	marked    map[int]bool     // the IDs of the lots to sell in one order
+	markErr   error            // why the last key did not mark a lot, nil unless it was refused
 	err       error            // why the last load failed or had no fresh quotes, nil unless it did
 
-	refreshInterval time.Duration  // how long the quotes are left alone before they are fetched again
-	refreshing      bool           // a RefreshQuotesMsg is on its way, so no load needs to schedule another
-	input           *InputDialog   // the dialog that adds or edits a lot, nil unless it is open
-	confirm         *ConfirmDialog // the dialog asking whether to delete a lot, nil unless it is open
-	form            *FormDialog    // the form that records a sale, nil unless it is open
-	details         bool           // the flyout with the details of the selected lot is open
+	refreshInterval time.Duration   // how long the quotes are left alone before they are fetched again
+	refreshing      bool            // a RefreshQuotesMsg is on its way, so no load needs to schedule another
+	input           *InputDialog    // the dialog that adds or edits a lot, nil unless it is open
+	confirm         *ConfirmDialog  // the dialog asking whether to delete a lot, nil unless it is open
+	form            *FormDialog     // the form that records a sale, nil unless it is open
+	formLots        []portfolio.Lot // the lots the open form sells, which its first fields are the shares of
+	details         bool            // the flyout with the details of the selected lot is open
 }
 
 // RefreshQuotesMsg asks the view to fetch the quotes again, which it does every refreshInterval.
 type RefreshQuotesMsg struct{}
 
-// SaveSaleMsg reports that the form was confirmed with a sale of shares of a lot. The sale has not
-// been saved yet; that is up to whoever receives it.
-type SaveSaleMsg struct {
-	sale portfolio.Sale
+// SaveSalesMsg reports that the form was confirmed with a sale of shares of a lot, or with one for
+// each lot of an order. The sales have not been saved yet; that is up to whoever receives them.
+type SaveSalesMsg struct {
+	sales []portfolio.Sale
 }
 
 // DeleteLotMsg reports that the user confirmed deleting the lot with the given ID.
@@ -116,6 +123,7 @@ func NewHoldingsModel(store Store, quoter portfolio.Quoter, style Style) *Holdin
 		style:  style,
 		keys:   defaultKeyMap(),
 		now:    time.Now,
+		marked: make(map[int]bool),
 		// Often enough to follow a trading day, and seldom enough for a source of quotes that is
 		// not an official API to put up with.
 		refreshInterval: 5 * time.Minute,
@@ -233,9 +241,9 @@ func (m *HoldingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ConfirmCanceledMsg:
 		m.confirm = nil
 		return m, nil
-	case SaveSaleMsg:
+	case SaveSalesMsg:
 		m.form = nil
-		return m, m.saveSaleCmd(msg.sale)
+		return m, m.saveSalesCmd(msg.sales)
 	case FormCanceledMsg:
 		m.form = nil
 		return m, nil
@@ -246,7 +254,9 @@ func (m *HoldingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.input.Update(msg)
 	}
 	if m.form != nil {
-		return m, m.form.Update(msg)
+		cmd := m.form.Update(msg)
+		m.updateOrderTotal()
+		return m, cmd
 	}
 
 	return m, nil
@@ -256,6 +266,11 @@ func (m *HoldingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // A load that failed leaves the one on display where it is, and its error to the header. Either way
 // it sees to it that the quotes are fetched again in a while.
 func (m *HoldingsModel) handlePortfolioLoaded(msg PortfolioLoadedMsg) (tea.Model, tea.Cmd) {
+	if msg.sold {
+		clear(m.marked)
+		m.renderRows() // also if the load failed, which leaves the rows as they are
+	}
+
 	m.err = msg.err
 	if msg.err == nil {
 		// Quotes that could not be refreshed do not make the portfolio any less the latest there is.
@@ -281,7 +296,7 @@ func (m *HoldingsModel) scheduleRefreshCmd() tea.Cmd {
 
 // handleKeyPress quits on the quit keys, opens the dialog for a new lot on the add key and for the
 // selected one on the edit key, the form for a sale of its shares on the sell key, asks whether to
-// delete the selected lot on the delete key, and hands every other key to the table, which moves
+// delete the selected lot on the delete key, marks it to be sold with others on the mark key, and hands every other key to the table, which moves
 // the selection. While a dialog is open, every key is the dialog's.
 func (m *HoldingsModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.input != nil {
@@ -291,16 +306,19 @@ func (m *HoldingsModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 		return m, m.confirm.HandleKeyPress(msg)
 	}
 	if m.form != nil {
-		return m, m.form.HandleKeyPress(msg)
+		cmd := m.form.HandleKeyPress(msg)
+		m.updateOrderTotal()
+		return m, cmd
 	}
 
+	m.markErr = nil
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
 	case key.Matches(msg, m.keys.Delete):
 		return m.askToDelete()
 	case key.Matches(msg, m.keys.Sell):
-		return m.sellSelected()
+		return m.openSale()
 	case key.Matches(msg, m.keys.Add):
 		m.input = NewInputDialog("New lot", lotPlaceholder, m.newLot, dialogWidth, m.style)
 		return m, m.input.Init()
@@ -311,7 +329,15 @@ func (m *HoldingsModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 		i := m.table.Cursor()
 		m.details = !m.details && i >= 0 && i < len(m.lots)
 		return m, nil
+	case key.Matches(msg, m.keys.Mark):
+		m.markSelected()
+		return m, nil
 	case key.Matches(msg, m.keys.Close):
+		// The details are in front of the table, so they are what the first esc closes.
+		if !m.details {
+			clear(m.marked)
+			m.renderRows()
+		}
 		m.details = false
 		return m, nil
 	}
@@ -324,6 +350,43 @@ func (m *HoldingsModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 	}
 
 	return m, cmd
+}
+
+// markSelected marks the selected lot as one to sell together with the others that are marked, or
+// takes that back, and selects the next lot, so that several in a row are marked by pressing the key
+// as often. An order sells one stock, so a lot of another than those marked is refused.
+func (m *HoldingsModel) markSelected() {
+	i := m.table.Cursor()
+	if i < 0 || i >= len(m.lots) {
+		return
+	}
+
+	lot := m.lots[i]
+	if marked := m.markedLots(); !m.marked[lot.ID] && len(marked) > 0 && marked[0].Symbol != lot.Symbol {
+		m.markErr = fmt.Errorf("an order sells one stock, and the marked lots are %s", marked[0].Symbol)
+		return
+	}
+
+	if m.marked[lot.ID] {
+		delete(m.marked, lot.ID)
+	} else {
+		m.marked[lot.ID] = true
+	}
+
+	m.table.MoveDown(1)
+	m.renderRows()
+}
+
+// markedLots returns the lots on display that are marked, in the order of the table.
+func (m *HoldingsModel) markedLots() []portfolio.Lot {
+	var lots []portfolio.Lot
+	for _, lot := range m.lots {
+		if m.marked[lot.ID] {
+			lots = append(lots, lot)
+		}
+	}
+
+	return lots
 }
 
 // editSelected opens the dialog on the selected lot, with the spec of that lot in its field. What
@@ -356,84 +419,219 @@ func (m *HoldingsModel) editSelected() (tea.Model, tea.Cmd) {
 	return m, m.input.Init()
 }
 
-// sellSelected opens the form that records a sale of shares of the selected lot: how many, at what
-// price, on which day, which is today unless it is changed, and notes. Without a lot to select,
-// there is nothing to sell.
-func (m *HoldingsModel) sellSelected() (tea.Model, tea.Cmd) {
-	i := m.table.Cursor()
-	if i < 0 || i >= len(m.lots) {
+// openSale opens the form that records a sale of shares of the marked lots, in one order, or of the
+// selected lot if none is marked: how many of each, at what price, on which day, which is today
+// unless it is changed, the number of the order, and notes. Without a lot to select, there is nothing
+// to sell.
+func (m *HoldingsModel) openSale() (tea.Model, tea.Cmd) {
+	lots := m.markedLots()
+	if i := m.table.Cursor(); len(lots) == 0 && i >= 0 && i < len(m.lots) {
+		lots = m.lots[i : i+1]
+	}
+	if len(lots) == 0 {
 		return m, nil
 	}
 
-	lot := m.lots[i]
-	today := portfolio.DayOf(m.now())
+	// The marks were of one stock when they were made, but a lot can be edited after that.
+	if symbols := heldSymbols(lots); len(symbols) > 1 {
+		m.markErr = fmt.Errorf("an order sells one stock, and the marked lots are %s", strings.Join(symbols, " and "))
+		return m, nil
+	}
 
 	// The placeholders are what is most likely typed: all that is left, at the price of today.
 	price := "410.20"
-	if quote, ok := m.portfolio.Quotes[lot.Symbol]; ok {
+	if quote, ok := m.portfolio.Quotes[lots[0].Symbol]; ok {
 		price = quote.Price.StringFixed(2)
 	}
 
-	title := fmt.Sprintf("Sell %s of %s", lot.Symbol, lot.Acquired.Format(time.DateOnly))
-	fields := []FormField{
-		{Label: "Shares", Placeholder: lot.Remaining().String()},
-		{Label: "Price", Placeholder: price},
-		{Label: "Date", Value: today.Format(time.DateOnly)},
-		{Label: "Notes", Lines: saleNoteLines},
+	title := fmt.Sprintf("Sell %s of %s", lots[0].Symbol, lots[0].Acquired.Format(time.DateOnly))
+	fields := []FormField{{Label: "Shares", Placeholder: lots[0].Remaining().String()}}
+	if len(lots) > 1 {
+		title = fmt.Sprintf("Sell %s of %s", lots[0].Symbol, count(len(lots), "lot"))
+		fields = nil
+		for _, lot := range lots {
+			// An order usually sells all of most of its lots, so that is what the fields start with.
+			label := strings.TrimSpace(lot.Acquired.Format(time.DateOnly) + " " + lot.Grant)
+			fields = append(fields, FormField{
+				Label:       ansi.Truncate(label, orderLotLabelWidth, "…"),
+				Placeholder: "none",
+				Value:       lot.Remaining().String(),
+			})
+		}
 	}
-	m.form = NewFormDialog(title, fields, newSale(lot, today), saleFormWidth, m.style)
+
+	today := portfolio.DayOf(m.now())
+	fields = append(fields,
+		FormField{Label: "Price", Placeholder: price},
+		FormField{Label: "Date", Value: today.Format(time.DateOnly)},
+		FormField{Label: "Order", Placeholder: "number at the broker"},
+		FormField{Label: "Notes", Lines: saleNoteLines},
+	)
+	m.form = NewFormDialog(title, fields, newSales(lots, m.portfolio.Sales, today), saleFormWidth, m.style)
+	m.formLots = lots
+	m.updateOrderTotal()
 
 	return m, m.form.Init()
 }
 
-// newSale returns what the sale form of lot does with its values, which are the shares, the price,
-// the day and the notes, in that order. It turns them into the message that asks for the sale to be
-// saved, on today's day if the form has none. The form refuses what the store would, so that it can
-// say so while it is still open.
-func newSale(lot portfolio.Lot, today time.Time) func(values []string) (tea.Msg, error) {
+// updateOrderTotal sets what the shares typed into the open form of several lots come to, at the
+// price typed, under its fields: the two numbers to compare with the order at the broker. As long as
+// a field does not hold a number yet, it says nothing.
+func (m *HoldingsModel) updateOrderTotal() {
+	if m.form == nil || len(m.formLots) < 2 {
+		return
+	}
+
+	values := m.form.Values()
+	var shares decimal.Decimal
+	for _, value := range values[:len(m.formLots)] {
+		n, err := parseOrderShares(strings.TrimSpace(value))
+		if err != nil {
+			m.form.SetBody("")
+			return
+		}
+		shares = shares.Add(n)
+	}
+
+	total := shares.String() + " " + m.formLots[0].Symbol
+	if price, err := parsePrice(strings.TrimSpace(values[len(m.formLots)])); err == nil {
+		total += " for " + portfolio.FormatUSD(shares.Mul(price))
+	}
+	m.form.SetBody(total)
+}
+
+// newSales returns what the sale form of lots does with its values, which are the shares of each of
+// them, and then the price, the day, the number of the order and the notes. It turns them into the
+// message that asks for a sale of each lot to be saved, on today's day if the form has none. Of
+// several lots, one without shares is left out, and if more than one is not, the order needs the
+// number that groups its sales. existing are the sales there are already, which may be of the same
+// order. The form refuses what the store would, so that it can say so while it is still open.
+func newSales(lots []portfolio.Lot, existing []portfolio.Sale, today time.Time) func(values []string) (tea.Msg, error) {
 	return func(values []string) (tea.Msg, error) {
-		shares, err := decimal.NewFromString(values[0])
-		switch {
-		case err != nil:
-			return nil, fmt.Errorf("%q is not a number of shares", values[0])
-		case !shares.IsPositive():
+		var sales []portfolio.Sale
+		var sold []portfolio.Lot // the lot of each of the sales
+		for i, lot := range lots {
+			shares, err := lotShares(lot, values[i], len(lots) > 1)
+			if err != nil {
+				return nil, err
+			}
+			if shares.IsPositive() {
+				sales = append(sales, portfolio.Sale{LotID: lot.ID, Shares: shares})
+				sold = append(sold, lot)
+			}
+		}
+		if len(sales) == 0 {
 			return nil, errors.New("a sale must have more than 0 shares")
-		case shares.GreaterThan(lot.Remaining()):
-			return nil, fmt.Errorf("the lot has %s shares left, not %s", lot.Remaining(), shares)
 		}
 
-		// A price is a price with or without the dollar sign in front of it.
-		price, err := decimal.NewFromString(strings.TrimPrefix(values[1], "$"))
-		if err != nil || !price.IsPositive() {
-			return nil, fmt.Errorf("%q is not a price such as 410.20", values[1])
+		rest := values[len(lots):]
+		price, err := parsePrice(rest[0])
+		if err != nil {
+			return nil, err
 		}
 
 		date := today
-		if values[2] != "" {
-			date, err = portfolio.ParseDay(values[2])
+		if rest[1] != "" {
+			date, err = portfolio.ParseDay(rest[1])
 			if err != nil {
 				return nil, err
 			}
 		}
-		if date.Before(lot.Acquired) {
-			return nil, fmt.Errorf("the lot was only acquired on %s", lot.Acquired.Format(time.DateOnly))
+
+		number := rest[2]
+		if len(sales) > 1 && number == "" {
+			return nil, errors.New("the order needs a number to keep its lots together")
 		}
 
-		sale := portfolio.Sale{LotID: lot.ID, Date: date, Shares: shares, Price: price, Note: values[3]}
-		return SaveSaleMsg{sale: sale}, nil
+		for i, lot := range sold {
+			if date.Before(lot.Acquired) {
+				return nil, fmt.Errorf("the lot was only acquired on %s", lot.Acquired.Format(time.DateOnly))
+			}
+
+			sales[i].Date, sales[i].Price, sales[i].Order, sales[i].Note = date, price, number, rest[3]
+		}
+
+		// All lots of the form are of one stock, so one of them stands for the order.
+		first := portfolio.Sale{Symbol: sold[0].Symbol, Date: date}
+		if err := validateOrder(existing, number, []portfolio.Sale{first}); err != nil {
+			return nil, err
+		}
+
+		return SaveSalesMsg{sales: sales}, nil
 	}
 }
 
-// saveSaleCmd returns a command that saves sale and loads the portfolio again, in which the lot of
-// the sale has that many shares fewer.
-func (m *HoldingsModel) saveSaleCmd(sale portfolio.Sale) tea.Cmd {
+// lotShares reads how many shares of lot were sold, which is no more than it has left. In an order
+// of several lots there may be none of one of them, and an error says which lot it is about.
+func lotShares(lot portfolio.Lot, value string, several bool) (decimal.Decimal, error) {
+	if !several {
+		shares, err := decimal.NewFromString(value)
+		switch {
+		case err != nil:
+			return shares, fmt.Errorf("%q is not a number of shares", value)
+		case !shares.IsPositive():
+			return shares, errors.New("a sale must have more than 0 shares")
+		}
+
+		return shares, checkLeft(lot, shares)
+	}
+
+	shares, err := parseOrderShares(value)
+	if err == nil {
+		err = checkLeft(lot, shares)
+	}
+	if err != nil {
+		return shares, fmt.Errorf("%s: %w", lot.Acquired.Format(time.DateOnly), err)
+	}
+
+	return shares, nil
+}
+
+// parseOrderShares reads the shares of one of several lots, where an empty field is none.
+func parseOrderShares(value string) (decimal.Decimal, error) {
+	if value == "" {
+		return decimal.Decimal{}, nil
+	}
+
+	shares, err := decimal.NewFromString(value)
+	if err != nil || shares.IsNegative() {
+		return decimal.Decimal{}, fmt.Errorf("%q is not a number of shares", value)
+	}
+
+	return shares, nil
+}
+
+// checkLeft refuses more shares than lot has left.
+func checkLeft(lot portfolio.Lot, shares decimal.Decimal) error {
+	if shares.GreaterThan(lot.Remaining()) {
+		return fmt.Errorf("the lot has %s shares left, not %s", lot.Remaining(), shares)
+	}
+
+	return nil
+}
+
+// parsePrice reads what a share sold for, with or without the dollar sign in front of it.
+func parsePrice(value string) (decimal.Decimal, error) {
+	price, err := decimal.NewFromString(strings.TrimPrefix(value, "$"))
+	if err != nil || !price.IsPositive() {
+		return decimal.Decimal{}, fmt.Errorf("%q is not a price such as 410.20", value)
+	}
+
+	return price, nil
+}
+
+// saveSalesCmd returns a command that saves sales together and loads the portfolio again, in which
+// the lots of the sales have that many shares fewer. Sales that were not saved leave the lots marked,
+// for another try.
+func (m *HoldingsModel) saveSalesCmd(sales []portfolio.Sale) tea.Cmd {
 	store := m.store
 	return func() tea.Msg {
-		if err := store.SaveSale(sale); err != nil {
+		if err := store.SaveSales(sales); err != nil {
 			return PortfolioLoadedMsg{err: err}
 		}
 
-		return loadPortfolioCmd(store)()
+		p, err := loadPortfolio(store)
+		return PortfolioLoadedMsg{portfolio: p, err: err, sold: true}
 	}
 }
 
@@ -507,7 +705,9 @@ func (m *HoldingsModel) updateRows() {
 
 // renderRows gives the table a row for every lot on display, with the gains in color if the account
 // wants them, except on the selected row: the selection has a background of its own, which green or
-// red is hard to read on, so the gain there is in the selection's color like the rest of the row.
+// red is hard to read on, so the gain there is in the selection's color like the rest of the row. The
+// row of a marked lot is bold and in a color of its own, and for the same reason only bold if it is
+// selected.
 func (m *HoldingsModel) renderRows() {
 	// The row that is selected once the table has the rows, which is where setRows leaves it.
 	selected := max(min(m.table.Cursor(), len(m.lots)-1), 0)
@@ -516,8 +716,18 @@ func (m *HoldingsModel) renderRows() {
 	for i, lot := range m.lots {
 		quote := m.portfolio.Quotes[lot.Symbol]
 		row := lotRow(lot, quote)
-		if m.portfolio.ColorGains && i != selected {
+		colored := m.portfolio.ColorGains && i != selected
+		if colored {
 			row[gainColumn] = colorGain(row[gainColumn], lot, quote, m.style)
+		}
+		if m.marked[lot.ID] {
+			for j, cell := range row {
+				style := m.style.Marked
+				if i == selected || j == gainColumn && colored {
+					style = lipgloss.NewStyle()
+				}
+				row[j] = markCell(cell, style)
+			}
 		}
 		rows[i] = shown(m, row)
 	}
@@ -539,7 +749,7 @@ func (m *HoldingsModel) View() tea.View {
 		flyout.Y(lipgloss.Height(header))
 		layers = append(layers, flyout)
 	}
-	if dialog := m.dialogLayer(); dialog != nil {
+	if dialog := m.dialogLayer(lipgloss.Height(frame)); dialog != nil {
 		// The dialog floats centered in front of everything else.
 		dialog.X((lipgloss.Width(frame) - dialog.Width()) / 2)
 		dialog.Y((lipgloss.Height(frame) - dialog.Height()) / 2)
@@ -570,14 +780,16 @@ func (m *HoldingsModel) flyoutLayer(height int) *lipgloss.Layer {
 	return lotDetails(lot, m.portfolio.Quotes[lot.Symbol], m.portfolio.GainsTaxRate, style).Layer(flyoutWidth, height, m.style)
 }
 
-// dialogLayer renders whichever dialog is open, or returns nil if none is.
-func (m *HoldingsModel) dialogLayer() *lipgloss.Layer {
+// dialogLayer renders whichever dialog is open, or returns nil if none is. Only the form of an order
+// of many lots can need more than height lines, which are all there are, and is kept to them.
+func (m *HoldingsModel) dialogLayer(height int) *lipgloss.Layer {
 	switch {
 	case m.input != nil:
 		return m.input.Layer()
 	case m.confirm != nil:
 		return m.confirm.Layer()
 	case m.form != nil:
+		m.form.SetMaxHeight(height)
 		return m.form.Layer()
 	default:
 		return nil
@@ -585,10 +797,21 @@ func (m *HoldingsModel) dialogLayer() *lipgloss.Layer {
 }
 
 // headerView renders the two lines above the table: the positions the lots add up to on the left,
-// with the prices they are valued at underneath, and the account values on the right. If the last
+// or only the marked ones while there are any, with the prices they are valued at underneath, and the
+// account values on the right. If the last
 // load failed, why it did stands where the prices otherwise are.
 func (m *HoldingsModel) headerView() string {
-	return portfolioHeader(positions(m.portfolio.Lots), m.portfolio, m.err, m.width-cellPadding, m.style)
+	summary := positions(m.portfolio.Lots)
+	if marked := m.markedLots(); len(marked) > 0 {
+		summary = count(len(marked), "lot") + " marked · " + positions(marked)
+	}
+
+	err := m.err
+	if m.markErr != nil {
+		err = m.markErr
+	}
+
+	return portfolioHeader(summary, m.portfolio, err, m.width-cellPadding, m.style)
 }
 
 // helpView renders the keys worth knowing in two lines, as every view does: getting around on the
@@ -631,7 +854,7 @@ func (m *HoldingsModel) helpView() string {
 	}
 
 	return help.ShortHelpView([]key.Binding{nav.LineUp, nav.LineDown, m.keys.Quit}) + "\n" +
-		help.ShortHelpView([]key.Binding{m.keys.Add, m.keys.Edit, m.keys.Sell, m.keys.Delete, details})
+		help.ShortHelpView([]key.Binding{m.keys.Add, m.keys.Edit, m.keys.Mark, m.keys.Sell, m.keys.Delete, details})
 }
 
 // positions sums up lots as how many shares of each stock are left of them, the stocks in alphabetical
@@ -808,6 +1031,18 @@ func colorGain(cell string, lot portfolio.Lot, quote portfolio.Quote, style Styl
 
 	return ansi.Style{}.ForegroundColor(color.GetForeground()).String() + cell +
 		ansi.Style{}.ForegroundColor(nil).String()
+}
+
+// markCell renders a cell of a lot that is marked to be sold with others: in bold, and in the
+// foreground of style if it has one. As in colorGain it takes back only what it set, so that the
+// selection's background carries on behind the whole row.
+func markCell(cell string, style lipgloss.Style) string {
+	begin, end := ansi.Style{}.Bold(), ansi.Style{}.Normal()
+	if color := style.GetForeground(); color != (lipgloss.NoColor{}) {
+		begin, end = begin.ForegroundColor(color), end.ForegroundColor(nil)
+	}
+
+	return begin.String() + cell + end.String()
 }
 
 // formatGrowth renders a growth in percent to one decimal and with its sign, such as "+123.4%" or

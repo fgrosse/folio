@@ -27,6 +27,7 @@ type FormDialog struct {
 	submit     func(values []string) (tea.Msg, error) // what confirming does with the values
 	err        error                                  // why the last confirmation was refused, nil unless it was
 	body       string                                 // what the form says under its fields, if anything
+	maxHeight  int                                    // how many lines the dialog may take, or 0 for as many as it needs
 	style      Style
 }
 
@@ -51,6 +52,7 @@ type FormField struct {
 type formField struct {
 	label     string
 	multiline bool
+	lines     int // how many lines the field takes where there is room for them
 	input     textinput.Model
 	area      textarea.Model
 }
@@ -82,7 +84,7 @@ func NewFormDialog(title string, fields []FormField, submit func(values []string
 }
 
 func newFormField(field FormField, width int) formField {
-	f := formField{label: field.Label, multiline: field.Lines > 1}
+	f := formField{label: field.Label, multiline: field.Lines > 1, lines: field.Lines}
 
 	if f.multiline {
 		f.area = textarea.New()
@@ -242,24 +244,69 @@ func (d *FormDialog) SetBody(body string) {
 	d.body = body
 }
 
+// SetMaxHeight sets how many lines the whole dialog may take, which is what the parent has room for. A
+// form with more fields than fit shows those around the one that has the focus.
+func (d *FormDialog) SetMaxHeight(height int) {
+	d.maxHeight = height
+}
+
 // Layer renders the whole dialog - title, the fields after their labels, the body under them set
 // apart by an empty line, why the last confirmation was refused, and border - as a compositor layer,
 // for the parent to position over its own view.
 func (d *FormDialog) Layer() *lipgloss.Layer {
-	lines := []string{d.style.DialogTitle.Render(d.title)}
-	for i, field := range d.fields {
-		lines = append(lines, d.fieldLines(i, field)...)
-	}
-
+	var below []string
 	if d.body != "" {
-		lines = append(lines, "", d.body)
+		below = append(below, "", d.body)
+	}
+	if d.err != nil {
+		below = append(below, d.style.Error.Render(d.err.Error()))
 	}
 
-	if d.err != nil {
-		lines = append(lines, d.style.Error.Render(d.err.Error()))
+	room := 0 // how many lines there are for the fields, or 0 for as many as they need
+	if d.maxHeight > 0 {
+		room = d.maxHeight - d.style.Dialog.GetVerticalFrameSize() - 1 // the border and the title
+		if len(below) > 0 {
+			room -= lipgloss.Height(strings.Join(below, "\n"))
+		}
+		room = max(room, 1)
 	}
+
+	var fields []string
+	focusEnd := 0 // the line after the last one of the field that has the focus
+	for i := range d.fields {
+		d.fields[i].fit(room)
+		fields = append(fields, d.fieldLines(i, d.fields[i])...)
+		if i == d.focused {
+			focusEnd = len(fields)
+		}
+	}
+
+	if room > 0 && room < len(fields) {
+		// The fields start at the first until the focus is on one that would be cut off.
+		start := max(focusEnd-room, 0)
+		fields = fields[start : start+room]
+	}
+
+	lines := append([]string{d.style.DialogTitle.Render(d.title)}, fields...)
+	lines = append(lines, below...)
 
 	return lipgloss.NewLayer(d.style.Dialog.Render(strings.Join(lines, "\n")))
+}
+
+// fit gives a field of several lines no more of them than room, unless that is 0. The text area scrolls
+// its text to the cursor by itself, which cutting its view short would not.
+func (f *formField) fit(room int) {
+	if !f.multiline {
+		return
+	}
+
+	lines := f.lines
+	if room > 0 {
+		lines = min(lines, room)
+	}
+	if f.area.Height() != lines {
+		f.area.SetHeight(lines)
+	}
 }
 
 // fieldLines renders the field at index after its label. The label is on the first line of a field

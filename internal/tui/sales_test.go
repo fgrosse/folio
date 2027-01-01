@@ -136,6 +136,222 @@ func TestSalesModel_Render(t *testing.T) {
 	golden.RequireEqual(t, ansi.Strip(m.View().Content))
 }
 
+// orderPortfolio is the sold portfolio after an order that sold from both of its lots, where the
+// second is of unknown cost only if costed is false.
+func orderPortfolio(costed bool) Portfolio {
+	p := soldPortfolio()
+	first := portfolio.Sale{
+		ID: 3, LotID: 1, Date: day("2026-11-20"), Shares: dec("2"), Price: dec("470.00"), Order: "100200300",
+		Note: "for the car", Symbol: "PANW", Cost: dec("380.12"), Grant: "Payout", Acquired: day("2026-01-15"),
+	}
+	second := portfolio.Sale{
+		ID: 4, LotID: 2, Date: day("2026-11-20"), Shares: dec("1"), Price: dec("470.00"), Order: "100200300",
+		Note: "for the car", Symbol: "PANW", Acquired: day("2026-02-15"),
+	}
+	if costed {
+		second.Cost = dec("400")
+	}
+	p.Sales = append(p.Sales, first, second)
+
+	return p
+}
+
+// newTestingOrders returns a Sales view that has loaded the portfolio with an order into a window of
+// 100 by 20, with the order selected, and the store it loaded it from.
+func newTestingOrders(t *testing.T) (*SalesModel, *MockStore) {
+	t.Helper()
+
+	store := new(MockStore)
+	store.returns(orderPortfolio(true))
+
+	m := NewSalesModel(store, DefaultStyle())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m.Update(runCmd(t, m.Init()))
+	m.table.SetCursor(2)
+
+	return m, store
+}
+
+// TestSalesModel_ExpandOrder covers how an order that sold from several lots is shown, which is the
+// way a broker shows it: as one row that adds its sales up, and only once enter expands it with a
+// row under it for every lot. Enter closes it again, also from one of those rows, which leaves the
+// order selected. On a sale that has no others in its order there is nothing to expand.
+func TestSalesModel_ExpandOrder(t *testing.T) {
+	m, _ := newTestingOrders(t)
+	days := func() []string {
+		var days []string
+		for _, row := range m.table.Rows() {
+			days = append(days, row[0])
+		}
+		return days
+	}
+
+	collapsed := []string{"2026-03-02", "2026-09-15", "2026-11-20 ▸"}
+	assert.Equal(t, collapsed, days())
+	assert.Contains(t, ansi.Strip(m.View().Content), "enter show lots")
+
+	m.Update(enterKey)
+	assert.Equal(t, []string{"2026-03-02", "2026-09-15", "2026-11-20 ▾", "├ 2026-01-15", "└ 2026-02-15"}, days())
+	assert.Equal(t, 2, m.table.Cursor())
+	golden.RequireEqual(t, ansi.Strip(m.View().Content))
+
+	m.Update(keyPressed("j"))
+	m.Update(keyPressed("j"))
+	assert.Contains(t, ansi.Strip(m.View().Content), "enter hide lots")
+	m.Update(enterKey)
+	assert.Equal(t, collapsed, days())
+	assert.Equal(t, 2, m.table.Cursor(), "the order should be selected")
+
+	m.Update(keyPressed("k"))
+	assert.NotContains(t, ansi.Strip(m.View().Content), "lots")
+	m.Update(enterKey)
+	assert.Equal(t, collapsed, days())
+}
+
+// TestSalesModel_KeysActOnTheOrder covers what the keys do on the row of an order, which stands for
+// all of its sales: d asks to delete them together, and space clears the tax on all of them, or
+// takes that back once it is cleared on every one. On the row of one of its lots they act on that
+// sale alone.
+func TestSalesModel_KeysActOnTheOrder(t *testing.T) {
+	m, store := newTestingOrders(t)
+	space := tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+
+	m.Update(keyPressed("d"))
+	assert.Contains(t, ansi.Strip(m.View().Content), "Delete order 100200300 of 3 PANW on 2026-11-20, all 2 sales of it?")
+	_, cmd := m.Update(keyPressed("y"))
+	msg := runCmd(t, cmd)
+	require.Equal(t, DeleteSalesMsg{ids: []int{3, 4}}, msg)
+	m.Update(ConfirmCanceledMsg{})
+
+	store.On("ClearSales", []int{3, 4}, true).Return(nil).Once()
+	_, cmd = m.Update(space)
+	assert.IsType(t, PortfolioLoadedMsg{}, runCmd(t, cmd))
+
+	p := orderPortfolio(true)
+	p.Sales[2].Cleared = true
+	m.Update(PortfolioLoadedMsg{portfolio: p})
+	store.On("ClearSales", []int{3, 4}, true).Return(nil).Once()
+	_, cmd = m.Update(space)
+	runCmd(t, cmd)
+
+	p.Sales[3].Cleared = true
+	m.Update(PortfolioLoadedMsg{portfolio: p})
+	assert.Contains(t, ansi.Strip(m.View().Content), "space unclear tax")
+	store.On("ClearSales", []int{3, 4}, false).Return(nil).Once()
+	_, cmd = m.Update(space)
+	runCmd(t, cmd)
+
+	m.Update(enterKey)
+	m.Update(keyPressed("j"))
+	store.On("ClearSales", []int{3}, false).Return(nil).Once()
+	_, cmd = m.Update(space)
+	runCmd(t, cmd)
+	m.Update(keyPressed("d"))
+	assert.Contains(t, ansi.Strip(m.View().Content), "Delete the sale of 2 PANW on 2026-11-20?")
+	store.AssertExpectations(t)
+}
+
+// TestSaleNote_OneLot covers an order that was filled in two parts from one lot, which are two sales
+// and still one lot.
+func TestSaleNote_OneLot(t *testing.T) {
+	order := portfolio.Order{Number: "7", Sales: []portfolio.Sale{{ID: 1, LotID: 1}, {ID: 2, LotID: 1}}}
+
+	assert.Equal(t, "Order 7 · 1 lot", saleNote(salesTableRow{order: order, sale: -1}))
+}
+
+// TestSalesModel_SetOrder covers grouping sales that were recorded one by one: o asks for the number
+// of the order of the selected sale, and confirming it has the store set it. A sale next to an order
+// of its stock and day gets the number of that one offered, so that one more enter adds it. On an
+// order the number is that of all its sales, and an empty one takes them apart.
+func TestSalesModel_SetOrder(t *testing.T) {
+	p := orderPortfolio(true)
+	p.Sales[3].Order = ""
+	store := new(MockStore)
+	store.returns(p)
+	m := NewSalesModel(store, DefaultStyle())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m.Update(runCmd(t, m.Init()))
+	assert.Contains(t, ansi.Strip(m.View().Content), "o set order")
+
+	m.Update(keyPressed("o"))
+	require.True(t, m.CapturesKeys(), "the form should take the keyboard")
+	assert.Equal(t, []string{""}, m.order.Values(), "there is no order on the day of the first sale")
+	assert.Contains(t, ansi.Strip(m.View().Content), "Order of 2 PANW sold on 2026-03-02")
+	assert.Contains(t, ansi.Strip(m.View().Content), "enter save • esc cancel")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m.Update(runCmd(t, cmd))
+	require.False(t, m.CapturesKeys(), "esc should close the form")
+
+	m.table.SetCursor(3)
+	m.Update(keyPressed("o"))
+	assert.Equal(t, []string{"100200300"}, m.order.Values())
+	_, cmd = m.Update(enterKey)
+	msg := runCmd(t, cmd)
+	require.Equal(t, SetOrderMsg{ids: []int{4}, number: "100200300"}, msg)
+
+	store.On("SetOrder", []int{4}, "100200300").Return(nil)
+	_, cmd = m.Update(msg)
+	assert.False(t, m.CapturesKeys(), "the form should be closed")
+	assert.IsType(t, PortfolioLoadedMsg{}, runCmd(t, cmd))
+	store.AssertExpectations(t)
+
+	grouped, _ := newTestingOrders(t)
+	grouped.Update(keyPressed("o"))
+	grouped.order.fields[0].input.SetValue("")
+	_, cmd = grouped.Update(enterKey)
+	assert.Equal(t, SetOrderMsg{ids: []int{3, 4}}, runCmd(t, cmd))
+}
+
+// TestSalesModel_SetOrderRefuses covers a number that is that of another order, of another day: the
+// form stays open and says so, rather than leave it to the store once it is closed.
+func TestSalesModel_SetOrderRefuses(t *testing.T) {
+	m, _ := newTestingOrders(t)
+	m.table.SetCursor(0)
+	m.Update(keyPressed("o"))
+	for _, key := range keysPressed("100200300") {
+		m.Update(key)
+	}
+
+	_, cmd := m.Update(enterKey)
+
+	assert.Nil(t, cmd)
+	assert.Contains(t, ansi.Strip(m.View().Content), "order 100200300 is of 2026-11-20, not 2026-03-02")
+}
+
+// TestOrderRow covers how an order reads as a row: what its sales come to together, at the average
+// price, under its number. What is not known of one of its lots is not known of the order, and its
+// tax is checked off once that of all its sales is.
+func TestOrderRow(t *testing.T) {
+	rate := decimal.NewNullDecimal(dec("26.4"))
+	order := func(costed, cleared bool) portfolio.Order {
+		orders := portfolio.Orders(orderPortfolio(costed).Sales)
+		order := orders[len(orders)-1]
+		for i := range order.Sales {
+			order.Sales[i].Cleared = cleared
+		}
+		return order
+	}
+
+	assert.Equal(t, table.Row{
+		"2026-11-20 ▸", "PANW", "#100200300", "         3", "   $470.00", "    $1,410.00", "      $65.94", "     +$249.76",
+	}, orderRow(order(true, false), rate, false))
+	assert.Equal(t, table.Row{
+		"2026-11-20 ▾", "PANW", "#100200300", "         3", "   $470.00", "    $1,410.00", "         ✓ -", "            -",
+	}, orderRow(order(false, true), rate, true))
+}
+
+// TestSalesModel_ShowsTheOrder covers the line under the summary while an order is selected: its
+// number in full, how many lots it sold from, and its note once, though every sale has it. A single
+// sale of an order says the number and the note.
+func TestSalesModel_ShowsTheOrder(t *testing.T) {
+	m, _ := newTestingOrders(t)
+	assert.Contains(t, ansi.Strip(m.View().Content), "Order 100200300 · 2 lots · for the car ")
+
+	m.Update(enterKey)
+	m.Update(keyPressed("j"))
+	assert.Contains(t, ansi.Strip(m.View().Content), "Order 100200300 · for the car ")
+}
+
 // TestSalesModel_ShowsErrors covers a load that failed: the view says why where the prices otherwise
 // are and keeps the sales it had on display, as the other views do.
 func TestSalesModel_ShowsErrors(t *testing.T) {
@@ -168,9 +384,9 @@ func TestSalesModel_DeleteSale(t *testing.T) {
 	m.Update(keyPressed("d"))
 	_, cmd = m.Update(keyPressed("y"))
 	msg := runCmd(t, cmd)
-	require.Equal(t, DeleteSaleMsg{id: 2}, msg)
+	require.Equal(t, DeleteSalesMsg{ids: []int{2}}, msg)
 
-	store.On("DeleteSale", 2).Return(nil)
+	store.On("DeleteSales", []int{2}).Return(nil)
 	_, cmd = m.Update(msg)
 	assert.False(t, m.CapturesKeys(), "the question should be closed")
 	assert.IsType(t, PortfolioLoadedMsg{}, runCmd(t, cmd))
@@ -343,7 +559,7 @@ func TestSaleRow(t *testing.T) {
 			},
 			rate: rate,
 			expected: table.Row{
-				"2026-09-15", "PANW", "Payout", "        50", "   $410.20", "    $20,510.00", "   $3,269.64", "   +$12,385.00",
+				"2026-09-15", "PANW", "Payout", "        50", "   $410.20", "   $20,510.00", "   $3,269.64", "  +$12,385.00",
 			},
 		},
 		"sold at a gain and cleared": {
@@ -353,7 +569,7 @@ func TestSaleRow(t *testing.T) {
 			},
 			rate: rate,
 			expected: table.Row{
-				"2026-09-15", "PANW", "Payout", "        50", "   $410.20", "    $20,510.00", " ✓ $3,269.64", "   +$12,385.00",
+				"2026-09-15", "PANW", "Payout", "        50", "   $410.20", "   $20,510.00", " ✓ $3,269.64", "  +$12,385.00",
 			},
 		},
 		"sold at a loss": {
@@ -363,7 +579,7 @@ func TestSaleRow(t *testing.T) {
 			},
 			rate: rate,
 			expected: table.Row{
-				"2025-08-01", "PANW", "Payout", "       230", "   $131.20", "    $30,175.10", "       $0.00", "    -$7,199.90",
+				"2025-08-01", "PANW", "Payout", "       230", "   $131.20", "   $30,175.10", "       $0.00", "   -$7,199.90",
 			},
 		},
 		"a lot without a cost, entered by hand": {
@@ -373,7 +589,7 @@ func TestSaleRow(t *testing.T) {
 			},
 			rate: rate,
 			expected: table.Row{
-				"2026-09-20", "AAPL", "", "       2.5", "   $330.00", "       $825.00", "           -", "             -",
+				"2026-09-20", "AAPL", "", "       2.5", "   $330.00", "      $825.00", "           -", "            -",
 			},
 		},
 		"no rate to tax a gain at": {
@@ -382,7 +598,7 @@ func TestSaleRow(t *testing.T) {
 				Shares: dec("50"), Price: dec("410.2"), Cost: dec("162.5"), Cleared: true,
 			},
 			expected: table.Row{
-				"2026-09-15", "PANW", "Payout", "        50", "   $410.20", "    $20,510.00", "         ✓ -", "   +$12,385.00",
+				"2026-09-15", "PANW", "Payout", "        50", "   $410.20", "   $20,510.00", "         ✓ -", "  +$12,385.00",
 			},
 		},
 	}
