@@ -597,6 +597,26 @@ func TestHoldingsModel_MarkLots(t *testing.T) {
 	assert.Empty(t, empty.markedLots())
 }
 
+// TestHoldingsModel_SellMarkedOfTwoStocks covers a marked lot that was edited to be of another stock
+// than the others: s opens no form for an order that the store would refuse once it is filled in,
+// and the header says why. Without the mark of that lot the others can be sold.
+func TestHoldingsModel_SellMarkedOfTwoStocks(t *testing.T) {
+	m, _ := newTestingHoldings(t)
+	m.Update(spaceKey)
+	m.Update(spaceKey)
+	p := testPortfolio()
+	p.Lots[1].Symbol = "AAPL"
+	m.Update(PortfolioLoadedMsg{portfolio: p})
+
+	m.Update(keyPressed("s"))
+	assert.False(t, m.CapturesKeys(), "there should be no form")
+	assert.Contains(t, ansi.Strip(m.View().Content), "an order sells one stock, and the marked lots are PANW and AAPL")
+
+	m.Update(spaceKey) // on the lot of AAPL
+	m.Update(keyPressed("s"))
+	assert.True(t, m.CapturesKeys())
+}
+
 // TestMarkCell covers how a cell of a marked lot looks: bold and in the color of the style, and only
 // bold where it has a color already, as a gain does, or is on the selected row. It ends just what it
 // began, and not the background the selection puts behind the whole row.

@@ -358,7 +358,7 @@ func (m *HoldingsModel) markSelected() {
 	}
 
 	lot := m.lots[i]
-	if marked := m.markedLots(); len(marked) > 0 && marked[0].Symbol != lot.Symbol {
+	if marked := m.markedLots(); !m.marked[lot.ID] && len(marked) > 0 && marked[0].Symbol != lot.Symbol {
 		m.markErr = fmt.Errorf("an order sells one stock, and the marked lots are %s", marked[0].Symbol)
 		return
 	}
@@ -425,6 +425,12 @@ func (m *HoldingsModel) openSale() (tea.Model, tea.Cmd) {
 		lots = m.lots[i : i+1]
 	}
 	if len(lots) == 0 {
+		return m, nil
+	}
+
+	// The marks were of one stock when they were made, but a lot can be edited after that.
+	if symbols := heldSymbols(lots); len(symbols) > 1 {
+		m.markErr = fmt.Errorf("an order sells one stock, and the marked lots are %s", strings.Join(symbols, " and "))
 		return m, nil
 	}
 
