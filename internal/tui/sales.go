@@ -61,9 +61,9 @@ type ClearSalesMsg struct {
 	ids []int
 }
 
-// DeleteSaleMsg reports that the user confirmed deleting the sale with the given ID.
-type DeleteSaleMsg struct {
-	id int
+// DeleteSalesMsg reports that the user confirmed deleting the sales with the given IDs.
+type DeleteSalesMsg struct {
+	ids []int
 }
 
 // NewSalesModel returns the Sales view over store, rendered in style.
@@ -182,9 +182,9 @@ func (m *SalesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updatePlan()
 		}
 		return m, nil
-	case DeleteSaleMsg:
+	case DeleteSalesMsg:
 		m.confirm = nil
-		return m, m.deleteSaleCmd(msg.id)
+		return m, m.deleteSalesCmd(msg.ids)
 	case ClearSalesMsg:
 		m.confirm = nil
 		return m, m.clearSalesCmd(msg.ids, true)
@@ -250,7 +250,7 @@ func (m *SalesModel) selected() (portfolio.Sale, bool) {
 	return m.portfolio.Sales[i], true
 }
 
-// askToDelete opens a dialog asking whether to delete the selected sale, which sends a DeleteSaleMsg
+// askToDelete opens a dialog asking whether to delete the selected sale, which sends a DeleteSalesMsg
 // if the answer is yes. Before anything was sold, there is nothing to ask.
 func (m *SalesModel) askToDelete() (tea.Model, tea.Cmd) {
 	sale, ok := m.selected()
@@ -259,7 +259,7 @@ func (m *SalesModel) askToDelete() (tea.Model, tea.Cmd) {
 	}
 
 	question := fmt.Sprintf("Delete the sale of %s %s on %s?", sale.Shares, sale.Symbol, sale.Date.Format(time.DateOnly))
-	m.confirm = NewConfirmDialog("Delete sale", question, DeleteSaleMsg{id: sale.ID}, m.style)
+	m.confirm = NewConfirmDialog("Delete sale", question, DeleteSalesMsg{ids: []int{sale.ID}}, m.style)
 	m.confirms = "delete"
 
 	return m, nil
@@ -325,12 +325,12 @@ func (m *SalesModel) clearSalesCmd(ids []int, cleared bool) tea.Cmd {
 	}
 }
 
-// deleteSaleCmd returns a command that deletes the sale with the given ID and loads the portfolio
-// again, in which the shares of the sale are their lot's again.
-func (m *SalesModel) deleteSaleCmd(id int) tea.Cmd {
+// deleteSalesCmd returns a command that deletes the sales with the given IDs and loads the portfolio
+// again, in which the shares of the sales are their lots' again.
+func (m *SalesModel) deleteSalesCmd(ids []int) tea.Cmd {
 	store := m.store
 	return func() tea.Msg {
-		if err := store.DeleteSale(id); err != nil {
+		if err := store.DeleteSales(ids); err != nil {
 			return PortfolioLoadedMsg{err: err}
 		}
 

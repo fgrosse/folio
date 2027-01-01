@@ -28,7 +28,7 @@ type Store interface {
 	DeleteGrant(id int) error
 	Sales() ([]portfolio.Sale, error)
 	SaveSale(sale portfolio.Sale) error
-	DeleteSale(id int) error
+	DeleteSales(ids []int) error
 	ClearSales(ids []int, cleared bool) error
 }
 

@@ -640,14 +640,14 @@ func TestStore_ClearSales(t *testing.T) {
 	assert.Equal(t, []bool{true, false, false}, cleared())
 }
 
-// TestStore_DeleteSale covers taking a sale back: it is gone, and its shares are the lot's again. A
+// TestStore_DeleteSales covers taking a sale back: it is gone, and its shares are the lot's again. A
 // sale that does not exist cannot be deleted.
-func TestStore_DeleteSale(t *testing.T) {
+func TestStore_DeleteSales(t *testing.T) {
 	s := newSalesStore(t)
 	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-09-15"), Shares: shares("50"), Price: shares("410.2")}))
 	require.NoError(t, s.SaveSale(Sale{LotID: 1, Date: day("2026-09-20"), Shares: shares("10"), Price: shares("400")}))
 
-	require.NoError(t, s.DeleteSale(1))
+	require.NoError(t, s.DeleteSales([]int{1}))
 
 	sales, err := s.Sales()
 	require.NoError(t, err)
@@ -658,7 +658,10 @@ func TestStore_DeleteSale(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "240", lots[0].Remaining().String())
 
-	assert.EqualError(t, s.DeleteSale(7), "no sale with ID 7")
+	assert.EqualError(t, s.DeleteSales([]int{2, 7}), "no sale with ID 7")
+	sales, err = s.Sales()
+	require.NoError(t, err)
+	assert.Len(t, sales, 1, "an order should be deleted whole or not at all")
 }
 
 // TestStore_LotsWithSalesAreKept covers what a sale holds its lot to: the lot cannot be deleted
@@ -673,7 +676,7 @@ func TestStore_LotsWithSalesAreKept(t *testing.T) {
 	fewer := Lot{ID: 1, Symbol: "PANW", Shares: shares("49"), Acquired: day("2025-08-01"), Cost: shares("162.5")}
 	assert.EqualError(t, s.SaveLot(fewer), "50 shares of the lot were sold, which is more than 49")
 
-	require.NoError(t, s.DeleteSale(1))
+	require.NoError(t, s.DeleteSales([]int{1}))
 	require.NoError(t, s.SaveLot(fewer))
 	require.NoError(t, s.DeleteLot(1))
 }

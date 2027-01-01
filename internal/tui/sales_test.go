@@ -168,9 +168,9 @@ func TestSalesModel_DeleteSale(t *testing.T) {
 	m.Update(keyPressed("d"))
 	_, cmd = m.Update(keyPressed("y"))
 	msg := runCmd(t, cmd)
-	require.Equal(t, DeleteSaleMsg{id: 2}, msg)
+	require.Equal(t, DeleteSalesMsg{ids: []int{2}}, msg)
 
-	store.On("DeleteSale", 2).Return(nil)
+	store.On("DeleteSales", []int{2}).Return(nil)
 	_, cmd = m.Update(msg)
 	assert.False(t, m.CapturesKeys(), "the question should be closed")
 	assert.IsType(t, PortfolioLoadedMsg{}, runCmd(t, cmd))

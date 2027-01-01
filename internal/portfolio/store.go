@@ -451,22 +451,20 @@ func execForSales(tx *sqlx.Tx, ids []int, statement string, args ...any) error {
 	return nil
 }
 
-// DeleteSale deletes the sale with the given ID, which has to exist. Its shares are its lot's again.
-func (s *SQLiteStore) DeleteSale(id int) error {
-	result, err := s.db.Exec(`DELETE FROM sales WHERE id = ?`, id)
+// DeleteSales deletes the sales with the given IDs, such as those of one order, all of them or none
+// if one does not exist. Their shares are their lots' again.
+func (s *SQLiteStore) DeleteSales(ids []int) error {
+	tx, err := s.db.Beginx()
 	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }() // does nothing once the transaction is committed
 
-	n, err := result.RowsAffected()
-	if err != nil {
+	if err := execForSales(tx, ids, `DELETE FROM sales WHERE id = ?`); err != nil {
 		return err
 	}
-	if n == 0 {
-		return fmt.Errorf("no sale with ID %d", id)
-	}
 
-	return nil
+	return tx.Commit()
 }
 
 // Grants lists every grant in the order they were saved, each with its vests in the order of
