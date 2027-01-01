@@ -91,6 +91,21 @@ func (r salesTableRow) sales() []portfolio.Sale {
 	return r.order.Sales[r.sale : r.sale+1]
 }
 
+// cleared is whether the tax on all that the row stands for is settled.
+func (r salesTableRow) cleared() bool {
+	return portfolio.Order{Sales: r.sales()}.Cleared()
+}
+
+// saleIDs returns the IDs of sales, by which the store knows them.
+func saleIDs(sales []portfolio.Sale) []int {
+	ids := make([]int, len(sales))
+	for i, sale := range sales {
+		ids[i] = sale.ID
+	}
+
+	return ids
+}
+
 // ClearSalesMsg reports that the user confirmed marking the sales with the given IDs as cleared.
 type ClearSalesMsg struct {
 	ids []int
@@ -316,16 +331,25 @@ func (m *SalesModel) toggleExpanded() {
 	m.table.SetCursor(cursor)
 }
 
-// askToDelete opens a dialog asking whether to delete the selected sale, which sends a DeleteSalesMsg
-// if the answer is yes. Before anything was sold, there is nothing to ask.
+// askToDelete opens a dialog asking whether to delete the selected sale, or all sales of the selected
+// order, which sends a DeleteSalesMsg if the answer is yes. Before anything was sold, there is
+// nothing to ask.
 func (m *SalesModel) askToDelete() (tea.Model, tea.Cmd) {
-	sale, ok := m.selected()
+	row, ok := m.selectedRow()
 	if !ok {
 		return m, nil
 	}
 
-	question := fmt.Sprintf("Delete the sale of %s %s on %s?", sale.Shares, sale.Symbol, sale.Date.Format(time.DateOnly))
-	m.confirm = NewConfirmDialog("Delete sale", question, DeleteSalesMsg{ids: []int{sale.ID}}, m.style)
+	selected := portfolio.Order{Number: row.order.Number, Sales: row.sales()}
+	first := selected.Sales[0]
+	sold := fmt.Sprintf("%s %s on %s", selected.Shares(), first.Symbol, first.Date.Format(time.DateOnly))
+	title, question := "Delete sale", "Delete the sale of "+sold+"?"
+	if row.sale < 0 {
+		title = "Delete order"
+		question = fmt.Sprintf("Delete order %s of %s, all %s of it?", selected.Number, sold, count(len(selected.Sales), "sale"))
+	}
+
+	m.confirm = NewConfirmDialog(title, question, DeleteSalesMsg{ids: saleIDs(selected.Sales)}, m.style)
 	m.confirms = "delete"
 
 	return m, nil
@@ -344,11 +368,9 @@ func (m *SalesModel) askToClearYear() (tea.Model, tea.Cmd) {
 
 	year := selected.Date.Year()
 	var open []portfolio.Sale
-	var ids []int
 	for _, sale := range m.portfolio.Sales {
 		if sale.Date.Year() == year && !sale.Cleared {
 			open = append(open, sale)
-			ids = append(ids, sale.ID)
 		}
 	}
 	if len(open) == 0 {
@@ -360,22 +382,22 @@ func (m *SalesModel) askToClearYear() (tea.Model, tea.Cmd) {
 		question += ", with " + portfolio.FormatUSD(portfolio.TaxOwed(open, rate.Decimal)) + " of tax"
 	}
 
-	m.confirm = NewConfirmDialog("Clear tax year", question+"?", ClearSalesMsg{ids: ids}, m.style)
+	m.confirm = NewConfirmDialog("Clear tax year", question+"?", ClearSalesMsg{ids: saleIDs(open)}, m.style)
 	m.confirms = "clear"
 
 	return m, nil
 }
 
-// toggleCleared marks the selected sale as cleared, or as not cleared if it is: the tax on it is
-// settled with the tax office, or still owed. It does not ask first, since the same key takes it
-// back.
+// toggleCleared marks the selected sale, or every sale of the selected order, as cleared, or as not
+// cleared if all of it is: the tax on it is settled with the tax office, or still owed. It does not
+// ask first, since the same key takes it back.
 func (m *SalesModel) toggleCleared() (tea.Model, tea.Cmd) {
-	sale, ok := m.selected()
+	row, ok := m.selectedRow()
 	if !ok {
 		return m, nil
 	}
 
-	return m, m.clearSalesCmd([]int{sale.ID}, !sale.Cleared)
+	return m, m.clearSalesCmd(saleIDs(row.sales()), !row.cleared())
 }
 
 // clearSalesCmd returns a command that marks the sales with the given IDs as cleared, or as not
@@ -525,7 +547,7 @@ func (m *SalesModel) helpView() string {
 
 	// The key that clears a sale takes that back on one that is cleared, and says so.
 	toggle := m.keys.Clear
-	if sale, ok := m.selected(); ok && sale.Cleared {
+	if row, ok := m.selectedRow(); ok && row.cleared() {
 		toggle.SetHelp(toggle.Help().Key, "unclear tax")
 	}
 

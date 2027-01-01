@@ -208,6 +208,49 @@ func TestSalesModel_ExpandOrder(t *testing.T) {
 	assert.Equal(t, collapsed, days())
 }
 
+// TestSalesModel_KeysActOnTheOrder covers what the keys do on the row of an order, which stands for
+// all of its sales: d asks to delete them together, and space clears the tax on all of them, or
+// takes that back once it is cleared on every one. On the row of one of its lots they act on that
+// sale alone.
+func TestSalesModel_KeysActOnTheOrder(t *testing.T) {
+	m, store := newTestingOrders(t)
+	space := tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+
+	m.Update(keyPressed("d"))
+	assert.Contains(t, ansi.Strip(m.View().Content), "Delete order 100200300 of 3 PANW on 2026-11-20, all 2 sales of it?")
+	_, cmd := m.Update(keyPressed("y"))
+	msg := runCmd(t, cmd)
+	require.Equal(t, DeleteSalesMsg{ids: []int{3, 4}}, msg)
+	m.Update(ConfirmCanceledMsg{})
+
+	store.On("ClearSales", []int{3, 4}, true).Return(nil).Once()
+	_, cmd = m.Update(space)
+	assert.IsType(t, PortfolioLoadedMsg{}, runCmd(t, cmd))
+
+	p := orderPortfolio(true)
+	p.Sales[2].Cleared = true
+	m.Update(PortfolioLoadedMsg{portfolio: p})
+	store.On("ClearSales", []int{3, 4}, true).Return(nil).Once()
+	_, cmd = m.Update(space)
+	runCmd(t, cmd)
+
+	p.Sales[3].Cleared = true
+	m.Update(PortfolioLoadedMsg{portfolio: p})
+	assert.Contains(t, ansi.Strip(m.View().Content), "space unclear tax")
+	store.On("ClearSales", []int{3, 4}, false).Return(nil).Once()
+	_, cmd = m.Update(space)
+	runCmd(t, cmd)
+
+	m.Update(enterKey)
+	m.Update(keyPressed("j"))
+	store.On("ClearSales", []int{3}, false).Return(nil).Once()
+	_, cmd = m.Update(space)
+	runCmd(t, cmd)
+	m.Update(keyPressed("d"))
+	assert.Contains(t, ansi.Strip(m.View().Content), "Delete the sale of 2 PANW on 2026-11-20?")
+	store.AssertExpectations(t)
+}
+
 // TestOrderRow covers how an order reads as a row: what its sales come to together, at the average
 // price, under its number. What is not known of one of its lots is not known of the order, and its
 // tax is checked off once that of all its sales is.
