@@ -27,6 +27,7 @@ type FormDialog struct {
 	submit     func(values []string) (tea.Msg, error) // what confirming does with the values
 	err        error                                  // why the last confirmation was refused, nil unless it was
 	body       string                                 // what the form says under its fields, if anything
+	maxHeight  int                                    // how many lines the dialog may take, or 0 for as many as it needs
 	style      Style
 }
 
@@ -242,22 +243,47 @@ func (d *FormDialog) SetBody(body string) {
 	d.body = body
 }
 
+// SetMaxHeight sets how many lines the whole dialog may take, which is what the parent has room for. A
+// form with more fields than fit shows those around the one that has the focus.
+func (d *FormDialog) SetMaxHeight(height int) {
+	d.maxHeight = height
+}
+
 // Layer renders the whole dialog - title, the fields after their labels, the body under them set
 // apart by an empty line, why the last confirmation was refused, and border - as a compositor layer,
 // for the parent to position over its own view.
 func (d *FormDialog) Layer() *lipgloss.Layer {
-	lines := []string{d.style.DialogTitle.Render(d.title)}
-	for i, field := range d.fields {
-		lines = append(lines, d.fieldLines(i, field)...)
-	}
-
+	var below []string
 	if d.body != "" {
-		lines = append(lines, "", d.body)
+		below = append(below, "", d.body)
+	}
+	if d.err != nil {
+		below = append(below, d.style.Error.Render(d.err.Error()))
 	}
 
-	if d.err != nil {
-		lines = append(lines, d.style.Error.Render(d.err.Error()))
+	var fields []string
+	focusEnd := 0 // the line after the last one of the field that has the focus
+	for i, field := range d.fields {
+		fields = append(fields, d.fieldLines(i, field)...)
+		if i == d.focused {
+			focusEnd = len(fields)
+		}
 	}
+
+	if d.maxHeight > 0 {
+		around := d.style.Dialog.GetVerticalFrameSize() + 1 // the border and the title
+		if len(below) > 0 {
+			around += lipgloss.Height(strings.Join(below, "\n"))
+		}
+
+		// The fields start at the first until the focus is on one that would be cut off.
+		room := min(max(d.maxHeight-around, 1), len(fields))
+		start := max(focusEnd-room, 0)
+		fields = fields[start : start+room]
+	}
+
+	lines := append([]string{d.style.DialogTitle.Render(d.title)}, fields...)
+	lines = append(lines, below...)
 
 	return lipgloss.NewLayer(d.style.Dialog.Render(strings.Join(lines, "\n")))
 }

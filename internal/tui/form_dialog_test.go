@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -157,4 +158,36 @@ func TestFormDialog_Body(t *testing.T) {
 
 	d.SetBody("")
 	assert.NotContains(t, ansi.Strip(d.Layer().GetContent()), "PANW")
+}
+
+// TestFormDialog_MaxHeight covers a form with more fields than the window has lines for, such as that
+// of an order of many lots: it shows as many lines of the fields as fit, among them always the one
+// with the focus, and everything around them. A form that fits is not cut.
+func TestFormDialog_MaxHeight(t *testing.T) {
+	fields := make([]FormField, 9)
+	for i := range fields {
+		fields[i].Label = fmt.Sprintf("Lot %d", i+1)
+	}
+	submit := func([]string) (tea.Msg, error) { return nil, errors.New("refused") }
+	d := NewFormDialog("Sell", fields, submit, 10, DefaultStyle())
+	d.SetBody("the total")
+	d.HandleKeyPress(enterKey)
+	full := d.Layer().Height()
+
+	d.SetMaxHeight(full)
+	assert.Equal(t, full, d.Layer().Height())
+
+	d.SetMaxHeight(10)
+	view := ansi.Strip(d.Layer().GetContent())
+	assert.Equal(t, 10, d.Layer().Height())
+	assert.Contains(t, view, "Lot 1")
+	assert.NotContains(t, view, "Lot 9")
+	assert.Contains(t, view, "the total")
+	assert.Contains(t, view, "refused")
+
+	d.HandleKeyPress(shiftTabKey) // around to the last field
+	view = ansi.Strip(d.Layer().GetContent())
+	assert.Equal(t, 10, d.Layer().Height())
+	assert.NotContains(t, view, "Lot 1")
+	assert.Contains(t, view, "Lot 9")
 }

@@ -733,7 +733,7 @@ func (m *HoldingsModel) View() tea.View {
 		flyout.Y(lipgloss.Height(header))
 		layers = append(layers, flyout)
 	}
-	if dialog := m.dialogLayer(); dialog != nil {
+	if dialog := m.dialogLayer(lipgloss.Height(frame)); dialog != nil {
 		// The dialog floats centered in front of everything else.
 		dialog.X((lipgloss.Width(frame) - dialog.Width()) / 2)
 		dialog.Y((lipgloss.Height(frame) - dialog.Height()) / 2)
@@ -764,14 +764,16 @@ func (m *HoldingsModel) flyoutLayer(height int) *lipgloss.Layer {
 	return lotDetails(lot, m.portfolio.Quotes[lot.Symbol], m.portfolio.GainsTaxRate, style).Layer(flyoutWidth, height, m.style)
 }
 
-// dialogLayer renders whichever dialog is open, or returns nil if none is.
-func (m *HoldingsModel) dialogLayer() *lipgloss.Layer {
+// dialogLayer renders whichever dialog is open, or returns nil if none is. Only the form of an order
+// of many lots can need more than height lines, which are all there are, and is kept to them.
+func (m *HoldingsModel) dialogLayer(height int) *lipgloss.Layer {
 	switch {
 	case m.input != nil:
 		return m.input.Layer()
 	case m.confirm != nil:
 		return m.confirm.Layer()
 	case m.form != nil:
+		m.form.SetMaxHeight(height)
 		return m.form.Layer()
 	default:
 		return nil

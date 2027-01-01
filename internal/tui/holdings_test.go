@@ -653,6 +653,28 @@ func TestHoldingsModel_SellOrder(t *testing.T) {
 	store.AssertExpectations(t)
 }
 
+// TestHoldingsModel_SellManyLots covers an order of more lots than the window has lines for: the
+// form scrolls rather than make the frame taller, which the terminal would cut off.
+func TestHoldingsModel_SellManyLots(t *testing.T) {
+	m, _ := newTestingHoldings(t)
+	p := testPortfolio()
+	for id := 3; id <= 12; id++ {
+		p.Lots = append(p.Lots, portfolio.Lot{ID: id, Symbol: "PANW", Shares: dec("17"), Acquired: day("2026-03-01")})
+	}
+	m.Update(PortfolioLoadedMsg{portfolio: p})
+	without := lipgloss.Height(m.View().Content)
+	for range p.Lots {
+		m.Update(spaceKey)
+	}
+
+	m.Update(keyPressed("s"))
+
+	frame := ansi.Strip(m.View().Content)
+	assert.Equal(t, without, lipgloss.Height(frame))
+	assert.Contains(t, frame, "Sell PANW of 12 lots")
+	assert.Contains(t, frame, "178.5 PANW")
+}
+
 // TestNewSales_Order covers what is particular to the form of several lots: one whose field is empty
 // is left out of the order, and what is refused says which lot it is about. Sales that nothing would
 // hold together are refused as well, and so is a number that is that of an order of another day.
